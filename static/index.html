@@ -1,0 +1,959 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Проекты Claude</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23c2562b'/%3E%3Crect x='12' y='12' width='17' height='17' rx='4' fill='%23fff'/%3E%3Crect x='35' y='12' width='17' height='17' rx='4' fill='%23fff' opacity='.75'/%3E%3Crect x='12' y='35' width='17' height='17' rx='4' fill='%23fff' opacity='.75'/%3E%3Crect x='35' y='35' width='17' height='17' rx='4' fill='none' stroke='%23fff' stroke-width='4'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #f4f3ef; --surface: #ffffff; --surface-2: #f9f8f5; --ink: #1d1c1a; --ink-2: #5d5a54; --ink-3: #8e8a82;
+  --line: #e3e0d8; --accent: #c2562b; --accent-ink: #fff; --ok: #2f7d4f; --ok-bg: #e5f2ea; --warn: #b7791f;
+  --stale: #d6332a; --stale-bg: #fdecea; --chip: #efede7; --shadow: 0 1px 2px rgba(0,0,0,.05), 0 4px 14px rgba(0,0,0,.04);
+  --radius: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161513; --surface: #201f1c; --surface-2: #1b1a18; --ink: #edeae4; --ink-2: #b4afa6; --ink-3: #807b72;
+    --line: #34322e; --accent: #e0703f; --ok: #5cbf83; --ok-bg: #1d3326; --warn: #e0a84a;
+    --stale: #ff5a4f; --stale-bg: #3a1b18; --chip: #2b2a26; --shadow: 0 1px 2px rgba(0,0,0,.3);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif; }
+a { color: inherit; }
+button { font: inherit; cursor: pointer; }
+header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line); padding: 14px 24px; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
+h1 { font-size: 19px; margin: 0; letter-spacing: -.01em; }
+.summary { color: var(--ink-2); font-size: 13px; display: flex; gap: 14px; flex-wrap: wrap; }
+.summary b { color: var(--ink); }
+.summary .s-stale b { color: var(--stale); }
+.summary .s-live b { color: var(--ok); }
+.controls { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+input[type=search], input[type=text], select { font: inherit; background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 9px; padding: 7px 10px; outline: none; }
+input:focus, select:focus { border-color: var(--accent); }
+input[type=search] { width: 220px; }
+.seg { display: inline-flex; background: var(--chip); border-radius: 10px; padding: 3px; }
+.seg button { border: 0; background: transparent; color: var(--ink-2); padding: 5px 10px; border-radius: 8px; font-size: 13px; }
+.seg button.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+.btn { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 9px; padding: 7px 12px; font-size: 13px; white-space: nowrap; }
+.btn:hover { border-color: var(--ink-3); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.07); }
+.btn.danger { color: var(--stale); border-color: color-mix(in srgb, var(--stale) 45%, var(--line)); }
+.btn.small { padding: 4px 9px; font-size: 12px; }
+main { padding: 20px 24px 60px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 16px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 16px 16px 14px; display: flex; flex-direction: column; gap: 10px; cursor: pointer; transition: transform .12s, border-color .12s; min-width: 0; }
+.card:hover { transform: translateY(-2px); border-color: var(--ink-3); }
+.card.stale { border: 2px solid var(--stale); padding: 15px 15px 13px; }
+.card.closed, .card.hidden { opacity: .62; }
+.card-head { display: flex; gap: 8px; align-items: flex-start; }
+.card h2 { font-size: 15.5px; margin: 0; line-height: 1.3; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; white-space: nowrap; background: var(--chip); color: var(--ink-2); }
+.badges { display: flex; gap: 6px; flex-wrap: wrap; margin-top: -4px; }
+.hide-btn { border: 0; background: transparent; color: var(--ink-3); font-size: 17px; line-height: 1; padding: 0 2px; margin: -2px -4px 0 0; opacity: 0; transition: opacity .12s; }
+.card:hover .hide-btn, .card.hidden .hide-btn { opacity: 1; }
+.hide-btn:hover { color: var(--ink); }
+@media (hover: none) { .hide-btn { opacity: 1; } }
+.badge.live { background: var(--ok-bg); color: var(--ok); }
+.badge.live::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-right: 5px; vertical-align: 1px; }
+.badge.stale { background: var(--stale-bg); color: var(--stale); }
+.desc { color: var(--ink-2); font-size: 13px; margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.metric { background: var(--surface-2); border: 1px solid var(--line); border-radius: 9px; padding: 6px 8px; min-width: 0; }
+.metric .v { font-weight: 650; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.metric .l { color: var(--ink-3); font-size: 11px; white-space: nowrap; }
+.metric.bad .v { color: var(--stale); }
+.progress { height: 5px; background: var(--chip); border-radius: 99px; overflow: hidden; }
+.progress > i { display: block; height: 100%; background: var(--ok); border-radius: 99px; }
+.next { font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--ink); }
+.next b { color: var(--accent); font-weight: 600; }
+.card-foot { margin-top: auto; display: flex; gap: 8px; align-items: center; }
+.links-mini { display: flex; gap: 5px; flex-wrap: wrap; min-width: 0; max-height: 24px; overflow: hidden; }
+.lk { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 8px; border-radius: 99px; background: var(--chip);
+  text-decoration: none; color: var(--ink-2); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.lk:hover { color: var(--ink); }
+.lk .k { font-weight: 700; font-size: 10px; text-transform: uppercase; letter-spacing: .03em; color: var(--ink-3); }
+.empty { color: var(--ink-3); padding: 40px; text-align: center; }
+
+/* detail */
+.overlay { position: fixed; inset: 0; background: rgba(15, 14, 12, .45); z-index: 20; display: none; justify-content: flex-end; }
+.overlay.on { display: flex; }
+.panel { width: min(860px, 100%); height: 100%; overflow-y: auto; background: var(--bg); border-left: 1px solid var(--line); padding: 0 0 60px; }
+.panel-head { position: sticky; top: 0; background: var(--bg); border-bottom: 1px solid var(--line); padding: 18px 26px 14px; z-index: 2; }
+.panel-head h2 { margin: 0 40px 4px 0; font-size: 22px; letter-spacing: -.01em; }
+.panel-head .desc { -webkit-line-clamp: unset; }
+.panel-head .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
+.close { position: absolute; right: 18px; top: 16px; border: 0; background: var(--chip); width: 32px; height: 32px; border-radius: 50%; font-size: 18px; color: var(--ink-2); }
+.stale-note { font-size: 12px; color: var(--ink-3); }
+.stale-note.bad { color: var(--stale); font-weight: 600; }
+section.block { margin: 18px 26px 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; }
+section.block h3 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); font-weight: 700; display: flex; align-items: center; gap: 10px; }
+section.block h3 .grow { flex: 1; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
+.two > section.block { margin-left: 0; margin-right: 0; }
+.two-wrap { margin: 0 26px; }
+.about { white-space: pre-wrap; color: var(--ink); }
+.upd-main { font-size: 13.5px; }
+.upd-when { font-weight: 650; }
+.upd-src { color: var(--ink-3); font-size: 12px; }
+.upd-list { margin: 10px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.upd-list li { padding: 6px 0; border-bottom: 1px dashed var(--line); font-size: 12.5px; color: var(--ink-2); display: flex; gap: 8px; }
+.upd-list li span:first-child { white-space: nowrap; color: var(--ink-3); width: 86px; flex: none; }
+.next-big { font-size: 15px; font-weight: 550; }
+.links-full { display: flex; flex-wrap: wrap; gap: 6px; }
+.links-full .lk { font-size: 12.5px; padding: 4px 10px; }
+.lk .x { border: 0; background: transparent; color: var(--ink-3); padding: 0 0 0 3px; font-size: 13px; }
+.addrow { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+.addrow input { flex: 1; min-width: 140px; }
+.tabs { display: inline-flex; background: var(--chip); border-radius: 9px; padding: 2px; text-transform: none; letter-spacing: 0; }
+.tabs button { border: 0; background: transparent; color: var(--ink-2); padding: 3px 9px; border-radius: 7px; font-size: 12px; font-weight: 500; }
+.tabs button.on { background: var(--surface); color: var(--ink); }
+.items { list-style: none; margin: 0; padding: 0; }
+.item { display: flex; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--line); align-items: flex-start; }
+.item:last-child { border-bottom: 0; }
+.item input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--ok); flex: none; cursor: pointer; }
+.item .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.item.done .t .tx { color: var(--ink-3); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--ink-3) 60%, transparent); }
+.item.next-item .t .tx { font-weight: 600; }
+.item .m { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 3px; font-size: 11.5px; color: var(--ink-3); align-items: center; }
+.kind { font-weight: 700; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; padding: 1px 6px; border-radius: 5px; background: var(--chip); color: var(--ink-2); }
+.kind.next { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.kind.issue { background: color-mix(in srgb, #6f5bd6 18%, transparent); color: #7d6be0; }
+.kind.commit { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+.item .del { border: 0; background: transparent; color: var(--ink-3); font-size: 15px; }
+.more { margin-top: 8px; }
+.sessions { list-style: none; margin: 0; padding: 0; }
+.sessions li { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.sessions li:last-child { border-bottom: 0; }
+.sessions .st { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sessions select.pin { font-size: 11.5px; padding: 2px 4px; max-width: 130px; }
+.sessions .sm { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.paths { font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink-2); overflow-wrap: anywhere; }
+.toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%) translateY(20px); background: var(--ink); color: var(--bg);
+  padding: 10px 16px; border-radius: 10px; font-size: 13px; opacity: 0; transition: .2s; z-index: 40; pointer-events: none; max-width: 90vw; }
+.toast.on { opacity: 1; transform: translateX(-50%); }
+code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--chip); padding: 0 4px; border-radius: 4px; }
+.viewtabs { display: flex; gap: 4px; margin-top: 14px; }
+.viewtabs button { border: 0; background: transparent; color: var(--ink-2); padding: 6px 12px; border-radius: 8px; font-weight: 600; }
+.viewtabs button.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+.muted { color: var(--ink-3); }
+.small { font-size: 12px; }
+.last { font-size: 13px; color: var(--ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.last b { color: var(--ink); font-weight: 600; }
+.upd-text { margin-top: 6px; font-size: 14px; }
+details.raw { margin-top: 10px; font-size: 12.5px; }
+details.raw summary { cursor: pointer; color: var(--ink-3); }
+.next-more { margin-top: 8px; font-size: 13px; color: var(--ink-2); }
+h4.sec { margin: 14px 0 2px; font-size: 13px; color: var(--ink); display: flex; gap: 8px; align-items: baseline; }
+h4.sec span { color: var(--ink-3); font-weight: 500; font-size: 12px; }
+.chat { display: flex; flex-direction: column; gap: 10px; }
+.chat-top { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.chat-top select { max-width: 100%; flex: 1; min-width: 200px; }
+.chat-log { height: calc(100vh - 430px); min-height: 280px; overflow-y: auto; background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.msg { display: flex; }
+.msg.user { justify-content: flex-end; }
+.msg .bubble { max-width: 86%; padding: 9px 12px; border-radius: 12px; overflow-wrap: anywhere; font-size: 13.5px; }
+.msg.user .bubble { background: var(--accent); color: var(--accent-ink); border-bottom-right-radius: 4px; }
+.msg.assistant .bubble { background: var(--surface); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.msg .bubble p { margin: 0 0 6px; } .msg .bubble p:last-child { margin: 0; }
+.msg .bubble ul { margin: 4px 0 6px; padding-left: 18px; }
+.msg .bubble pre { background: var(--chip); padding: 8px; border-radius: 8px; overflow-x: auto; font-size: 12px; }
+.msg .bubble table { border-collapse: collapse; font-size: 12.5px; margin: 4px 0; }
+.msg .bubble th, .msg .bubble td { border: 1px solid var(--line); padding: 3px 6px; text-align: left; }
+.msg.tool, .msg.event { font-size: 12px; color: var(--ink-3); padding-left: 4px; }
+.chat-input { display: flex; gap: 8px; align-items: flex-end; }
+.chat-input textarea { flex: 1; font: inherit; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; resize: vertical; outline: none; }
+.chat-input textarea:focus { border-color: var(--accent); }
+.btn.unread { position: relative; border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.btn.unread::after, .viewtabs button.unread::after { content: ""; position: absolute; top: -4px; right: -4px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--accent); border: 2px solid var(--surface); }
+.viewtabs button { position: relative; }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin-right: 4px; animation: pulse 1s infinite alternate; }
+@keyframes pulse { from { opacity: .3; } to { opacity: 1; } }
+.area { margin-bottom: 30px; }
+.area-title { font-size: 15px; margin: 0 0 12px; display: flex; gap: 10px; align-items: baseline; letter-spacing: -.01em; }
+.area-title > span { color: var(--ink-3); font-weight: 500; font-size: 13px; }
+.area-title a { margin-left: auto; font-weight: 500; }
+.zones { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; align-items: start; }
+.zone { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; box-shadow: var(--shadow); }
+.zone h3 { margin: 0 0 6px; font-size: 13px; display: flex; gap: 8px; align-items: center; }
+.zone h3 span { color: var(--ink-3); font-weight: 500; font-size: 12px; }
+.zone h3 i { width: 10px; height: 10px; border-radius: 50%; background: #9a968e; flex: none; }
+.zone-red h3 i { background: #d6332a; } .zone-yellow h3 i { background: #e0b020; } .zone-green h3 i { background: #2f9d5f; } .zone-none h3 i { background: transparent; border: 1.5px dashed #9a968e; }
+.zone-red { border-color: color-mix(in srgb, #d6332a 45%, var(--line)); }
+.task { border-top: 1px solid var(--line); }
+.task summary { list-style: none; cursor: pointer; padding: 8px 0; display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; }
+.task summary::-webkit-details-marker { display: none; }
+.task .tt { font-size: 13.5px; overflow-wrap: anywhere; }
+.task .tm { grid-column: 1; font-size: 11.5px; color: var(--ink-3); }
+.task.late .tm { color: var(--stale); }
+.task .tp { grid-row: 1 / span 2; grid-column: 2; width: 54px; height: 5px; background: var(--chip); border-radius: 99px; overflow: hidden; }
+.task .tp i { display: block; height: 100%; background: var(--ok); }
+.task .tb { font-size: 12.5px; color: var(--ink-2); padding: 0 0 10px; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
+.arts { grid-template-columns: repeat(3, 1fr); }
+.focus-box { background: var(--surface); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: var(--radius); padding: 10px 16px 14px; box-shadow: var(--shadow); }
+.focus-list { list-style: none; margin: 0; padding: 0; }
+.focus-list li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--line); cursor: grab; }
+.focus-list li.dragging { opacity: .4; }
+.focus-list li input { margin-top: 3px; width: 17px; height: 17px; accent-color: var(--ok); flex: none; cursor: pointer; }
+.focus-list .kind { flex: none; margin-top: 2px; }
+.focus-list .ft { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.focus-list .ft a { text-decoration: none; }
+.focus-list .ft a:hover { text-decoration: underline; }
+.focus-list .fm { font-size: 12px; color: var(--ink-3); margin-top: 2px; }
+.focus-list li.done .ft { color: var(--ink-3); text-decoration: line-through; }
+.focus-list li.gone .ft > a, .focus-list li.gone .ft { color: var(--ink-3); }
+.kind.fk-own { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.kind.fk-article { background: color-mix(in srgb, #6f5bd6 18%, transparent); color: #7d6be0; }
+.kind.fk-aeman.zone-red { background: color-mix(in srgb, #d6332a 18%, transparent); color: #d6332a; }
+.pin-btn { border: 0; background: transparent; color: var(--ink-3); font-size: 16px; line-height: 1; padding: 0 2px; margin: -2px 0 0; opacity: 0; transition: opacity .12s; }
+.card:hover .pin-btn, .pin-btn.on { opacity: 1; }
+.pin-btn.on, .x-btn.pin.on { color: var(--accent); opacity: 1; }
+@media (hover: none) { .pin-btn { opacity: 1; } }
+.pages { display: inline-flex; gap: 4px; }
+.pages button { border: 0; background: transparent; color: var(--ink-2); padding: 6px 12px; border-radius: 9px; font-weight: 600; font-size: 14px; }
+.pages button.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+.pages button span { color: var(--ink-3); font-weight: 500; margin-left: 2px; }
+body[data-page=aeman] .projects-only { display: none !important; }
+.x-btn { border: 0; background: transparent; color: var(--ink-3); font-size: 16px; line-height: 1; padding: 0 2px; cursor: pointer; opacity: .55; }
+.x-btn:hover { opacity: 1; color: var(--ink); }
+.task summary { grid-template-columns: 1fr auto auto; }
+.task .x-btn { grid-row: 1 / span 2; grid-column: 4; }
+.task .x-btn.pin { grid-column: 3; }
+.task summary { grid-template-columns: 1fr auto auto auto; }
+.is-hidden { opacity: .5; }
+.area-title .btn { font-weight: 500; }
+.art { display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); align-items: flex-start; }
+.art input[type=checkbox] { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--ok); flex: none; cursor: pointer; }
+.art .t { flex: 1; min-width: 0; }
+.art .tx { font-size: 13px; overflow-wrap: anywhere; }
+.art .tx { font-weight: 550; }
+.art .tr { font-size: 12px; color: var(--ink-2); margin-top: 2px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.art .tm { font-size: 11.5px; color: var(--ink-3); margin-top: 3px; display: flex; gap: 4px 6px; flex-wrap: wrap; align-items: center; }
+.art .tm a { color: var(--ink-2); }
+.art .tm select { font-size: 11px; padding: 1px 4px; border-radius: 6px; margin-left: auto; }
+.art-ready h3 i { background: var(--ok); } .art-work h3 i { background: var(--accent); } .art-planned h3 i { background: transparent; border: 1.5px dashed #9a968e; }
+.modal { position: fixed; inset: 0; background: rgba(15, 14, 12, .45); z-index: 30; display: none; align-items: center; justify-content: center; padding: 16px; }
+.modal.on { display: flex; }
+.modal-box { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); width: min(720px, 100%); max-height: 100%; overflow-y: auto; padding: 22px 24px; position: relative; }
+.modal-box h2 { margin: 0 40px 6px 0; font-size: 20px; }
+.qr-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
+.qr-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; text-align: center; }
+.qr-card h3 { margin: 0 0 4px; font-size: 14px; }
+.qr-card .qr { background: #fff; display: inline-block; padding: 8px; border-radius: 8px; margin: 10px 0 6px; min-height: 60px; }
+.qr-card .qr img { display: block; width: 200px; height: 200px; image-rendering: pixelated; }
+.devices { list-style: none; padding: 0; margin: 8px 0 0; }
+.devices li { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.devices li span { flex: 1; }
+body.remote .local-only { display: none !important; }
+@media (max-width: 720px) {
+  header { position: static; padding-top: calc(12px + env(safe-area-inset-top)); }
+  header, main { padding-left: 16px; padding-right: 16px; }
+  .summary { font-size: 12px; gap: 4px 12px; }
+  .seg { overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+  .seg button { white-space: nowrap; }
+  .grid { grid-template-columns: 1fr; gap: 12px; }
+  .zones, .arts { grid-template-columns: 1fr; }
+  .card:hover { transform: none; }
+  .panel { border-left: 0; }
+  .panel-head h2 { font-size: 19px; }
+  .chat-log { height: calc(100dvh - 330px); min-height: 220px; }
+  .chat-input textarea { font-size: 16px; }
+  .qr-row { grid-template-columns: 1fr; }
+  .item input { width: 20px; height: 20px; }
+  .controls { margin-left: 0; width: 100%; }
+  input[type=search] { flex: 1; width: auto; }
+  .two { grid-template-columns: 1fr; }
+  .two-wrap { margin: 0 16px; }
+  section.block { margin: 14px 16px 0; }
+  .panel-head { padding: 16px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Проекты Claude</h1>
+  <div class="pages" id="pages">
+    <button data-p="projects">Проекты</button>
+    <button data-p="aeman">Задачи aeman <span id="aemanCount"></span></button>
+  </div>
+  <div class="summary projects-only" id="summary"></div>
+  <div class="controls">
+    <div class="seg projects-only" id="blocks" title="Какие блоки показывать">
+      <button data-b="articles">Статьи</button>
+      <button data-b="code">Код</button>
+      <button data-b="biz">Бизнес и медиа</button>
+    </div>
+    <input type="search" id="q" placeholder="Поиск по проектам">
+    <div class="seg projects-only" id="filter">
+      <button data-f="active" class="on">Активные</button>
+      <button data-f="stale">Без обновлений</button>
+      <button data-f="live">Открыты</button>
+      <button data-f="closed">Закрытые</button>
+      <button data-f="hidden">Скрытые</button>
+      <button data-f="all">Все</button>
+    </div>
+    <select id="sort" class="projects-only">
+      <option value="attention">Сначала требующие внимания</option>
+      <option value="recent">Недавно обновлённые</option>
+      <option value="open">Больше открытых задач</option>
+      <option value="name">По названию</option>
+    </select>
+    <button class="btn" id="refresh" title="Пересканировать проекты, git и GitHub">Обновить</button>
+    <button class="btn local-only" onclick="openPhone()" title="Подключить телефон к панели">Телефон</button>
+  </div>
+</header>
+<main id="main"></main>
+<div class="overlay" id="overlay"><div class="panel" id="panel"></div></div>
+<div class="modal" id="phone"><div class="modal-box" id="phoneBox"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+const AREAS = { code: "Код: дистрибутивы, продукты, инженерия", biz: "Бизнес, клиенты, медиа и обучение" };
+const S = { page: localStorage.getItem("page") || "projects", showHidden: { aeman: false, articles: false },
+  blocks: JSON.parse(localStorage.getItem("blocks") || '["articles","code","biz"]').filter(b => b !== "aeman"), aeman: null, articles: null, focus: [], openTasks: new Set(), projects: [], filter: "active", sort: "attention", q: "", detail: null, tab: "open", showAllDone: false, staleDays: 14, view: "overview" };
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const md = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+const KIND = { next: "дальше", task: "задача", manual: "вручную", issue: "issue", event: "событие", commit: "коммит" };
+const LINK = { github: "GitHub", telegram: "Telegram", habr: "Хабр", google: "Docs", slack: "Slack", web: "Web" };
+
+function ago(ts) {
+  if (!ts) return "—";
+  const d = (Date.now() / 1000 - ts) / 86400;
+  if (d < 1 / 24) return "только что";
+  if (d < 1) return Math.round(d * 24) + " ч назад";
+  if (d < 30) return Math.round(d) + " дн. назад";
+  if (d < 365) return Math.round(d / 30) + " мес. назад";
+  return Math.round(d / 365) + " г. назад";
+}
+const agoShort = ts => ago(ts).replace(" назад", "");
+const date = ts => ts ? new Date(ts * 1000).toLocaleDateString("ru-RU", { day: "numeric", month: "short", year: "numeric" }) : "";
+const dateTime = ts => ts ? new Date(ts * 1000).toLocaleString("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+const daysLeft = ts => Math.ceil((ts - Date.now() / 1000) / 86400);
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Dashboard": "1" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+  return r.json();
+}
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("on");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 3200);
+}
+
+async function load() {
+  const data = await api("/api/projects");
+  S.projects = data.projects; S.staleDays = data.stale_days;
+  document.body.classList.toggle("remote", !!data.remote);
+  render();
+}
+
+function visible() {
+  const q = S.q.trim().toLowerCase();
+  let list = S.projects.filter(p => {
+    if (S.filter === "hidden") { if (!p.hidden) return false; }
+    else if (p.hidden) return false;
+    if (S.filter === "active" && p.closed) return false;
+    if (S.filter === "closed" && !p.closed) return false;
+    if (S.filter === "stale" && !p.stale) return false;
+    if (S.filter === "live" && !p.live) return false;
+    if (q && !(p.id + " " + p.title + " " + p.description + " " + p.hook + " " + (p.repos || []).join(" ")).toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const by = {
+    attention: (a, b) => (b.stale - a.stale) || (b.live - a.live) || (b.last_update - a.last_update),
+    recent: (a, b) => b.last_update - a.last_update,
+    open: (a, b) => b.tasks_open - a.tasks_open,
+    name: (a, b) => a.title.localeCompare(b.title, "ru"),
+  }[S.sort];
+  return list.sort(by);
+}
+
+function render() {
+  const shown = S.projects.filter(p => !p.hidden);
+  const active = shown.filter(p => !p.closed);
+  $("#summary").innerHTML = `<span>Активных: <b>${active.length}</b></span>
+    <span class="s-stale">Без обновлений ${S.staleDays}+ дн.: <b>${active.filter(p => p.stale).length}</b></span>
+    <span class="s-live">Открыто в терминале: <b>${shown.filter(p => p.live).length}</b></span>
+    <span>Закрытых: <b>${shown.length - active.length}</b></span>
+    <span>Скрытых: <b>${S.projects.length - shown.length}</b></span>`;
+  const list = visible();
+  document.body.dataset.page = S.page;
+  $("#q").placeholder = S.page === "aeman" ? "Поиск по задачам" : "Поиск по проектам и статьям";
+  [...$("#pages").children].forEach(b => b.classList.toggle("on", b.dataset.p === S.page));
+  $("#aemanCount").textContent = S.aeman ? S.aeman.tasks.filter(t => !t.hidden).length : "";
+  if (S.page === "aeman") { $("#main").innerHTML = focusBlock() + aemanBlock(); return; }
+  if (!S.blocks.length) S.blocks = ["code"];
+  [...$("#blocks").children].forEach(b => b.classList.toggle("on", S.blocks.includes(b.dataset.b)));
+  const blocks = [];
+  if (S.blocks.includes("articles")) blocks.push(articlesBlock());
+  for (const a of ["code", "biz"]) {
+    if (!S.blocks.includes(a)) continue;
+    const part = list.filter(p => p.area === a);
+    blocks.push(`<section class="area"><h2 class="area-title">${AREAS[a]} <span>${part.length}</span></h2>
+      <div class="grid">${part.length ? part.map(card).join("") : `<div class="empty">Ничего не найдено</div>`}</div></section>`);
+  }
+  $("#main").innerHTML = focusBlock() + blocks.join("");
+}
+
+const ZONE_HINT = { red: "решить до конца дня", yellow: "всплыло за день", gray: "плановая работа", green: "браться, когда остальное закрыто", "": "ещё не на доске дня" };
+function aemanBlock() {
+  const a = S.aeman;
+  const hiddenN = a ? a.tasks.filter(t => t.hidden).length : 0;
+  const head = `<h2 class="area-title">Мои задачи в aeman <span>${a ? a.tasks.length - hiddenN : ""}</span>
+    ${hiddenN ? `<button class="btn small" onclick="S.showHidden.aeman = !S.showHidden.aeman; render()">${S.showHidden.aeman ? "Спрятать убранные" : "Убранные с панели: " + hiddenN}</button>` : ""}
+    <a class="small muted" href="https://aeman.aenix.org/" target="_blank" rel="noopener">открыть aeman</a></h2>`;
+  if (!a || !a.synced_at) return `<section class="area">${head}<div class="empty">${a && a.error ? "Доска aeman не загрузилась: " + esc(a.error) : "Загружаю доску aeman…"}</div></section>`;
+  const q = S.q.trim().toLowerCase();
+  const tasks = a.tasks.filter(t => (S.showHidden.aeman || !t.hidden) && (!q || (t.title + " " + t.epic + " " + t.team).toLowerCase().includes(q)));
+  const zones = a.zones.map(z => {
+    const items = tasks.filter(t => t.zone === z.id);
+    if (!items.length) return "";
+    return `<div class="zone zone-${z.id || "none"}"><h3><i></i>${esc(z.label)} <span>${items.length} · ${ZONE_HINT[z.id]}</span></h3>
+      ${items.map(t => `<details class="task ${t.late ? "late" : ""} ${t.hidden ? "is-hidden" : ""}" ${S.openTasks.has(t.id) ? "open" : ""} ontoggle="this.open ? S.openTasks.add('${t.id}') : S.openTasks.delete('${t.id}')"><summary>
+        <span class="tt">${esc(t.title)}</span>
+        <span class="tm">${[t.epic, t.team, t.day ? (t.late ? "висит с " : "на доске с ") + dayLabel(t.day) : ""].filter(Boolean).map(esc).join(" · ")}</span>
+        ${t.progress ? `<span class="tp" title="Готово на ${t.progress}%"><i style="width:${t.progress}%"></i></span>` : ""}
+        <button class="x-btn pin ${inFocus("aeman", t.id) ? "on" : ""}" title="В фокус сегодня" onclick="event.preventDefault(); event.stopPropagation(); addFocus('aeman', '${t.id}', ${JSON.stringify(t.title).replace(/"/g, "&quot;")})">${inFocus("aeman", t.id) ? "★" : "☆"}</button>
+        <button class="x-btn" title="${t.hidden ? "Вернуть на панель" : "Убрать с панели (в aeman задача останется)"}" onclick="event.preventDefault(); event.stopPropagation(); hideTask('${t.id}', ${!t.hidden})">${t.hidden ? "↩" : "×"}</button>
+      </summary>${t.body ? `<div class="tb">${md(t.body).replace(/\n/g, "<br>")}</div>` : `<div class="tb muted">Описания нет</div>`}</details>`).join("")}</div>`;
+  }).join("");
+  return `<section class="area">${head}<div class="zones">${zones || `<div class="empty">Открытых задач нет</div>`}</div>
+    ${a.error ? `<div class="muted small">Последнее обновление не удалось, показана доска на ${dateTime(a.synced_at)}</div>` : ""}</section>`;
+}
+function dayLabel(iso) {
+  const d = new Date(iso + "T12:00");
+  return d.toLocaleDateString("ru-RU", { day: "numeric", month: "short", ...(d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) });
+}
+const ART = [["ready", "Готовы к публикации"], ["work", "В работе"], ["planned", "Запланированы"]];
+function articlesBlock() {
+  const all = S.articles;
+  const hiddenN = all ? all.filter(a => a.hidden).length : 0;
+  const head = `<h2 class="area-title">Статьи и лонгриды <span>${all ? all.length - hiddenN : ""}</span>
+    ${hiddenN ? `<button class="btn small" onclick="S.showHidden.articles = !S.showHidden.articles; render()">${S.showHidden.articles ? "Спрятать убранные" : "Убранные с панели: " + hiddenN}</button>` : ""}</h2>`;
+  if (!all) return `<section class="area">${head}<div class="empty">Собираю статьи из роадмапов…</div></section>`;
+  const q = S.q.trim().toLowerCase();
+  const list = all.filter(a => (S.showHidden.articles || !a.hidden) && (!q || (a.text + " " + a.project_title).toLowerCase().includes(q)));
+  const cols = ART.map(([st, label]) => {
+    const items = list.filter(a => a.status === st);
+    return `<div class="zone art-${st}"><h3><i></i>${label} <span>${items.length}</span></h3>
+      ${items.map(a => `<div class="art ${a.hidden ? "is-hidden" : ""}">
+        <input type="checkbox" title="Опубликована — отметить в роадмапе проекта" onchange="articleDone('${a.project}', '${a.item}', this)">
+        <div class="t">${(() => { const [h, r] = splitTitle(a.text);
+            return `<div class="tx">${md(h)}</div>${r ? `<div class="tr" title="${esc(r)}">${md(r)}</div>` : ""}`; })()}
+          <div class="tm"><a href="#${a.project}" onclick="event.preventDefault(); openDetail('${a.project}')">${esc(a.project_title)}</a>${a.part ? " · " + esc(a.part) : ""}${a.from !== "articles" ? " · из «Дальше»" : ""}
+          <select title="Состояние статьи" onchange="articleStatus('${a.project}', '${a.item}', this.value)">${ART.map(([v, l]) => `<option value="${v}" ${v === a.status ? "selected" : ""}>${l.toLowerCase()}</option>`).join("")}</select></div></div>
+        <button class="x-btn pin ${inFocus("article", a.project + ":" + a.item) ? "on" : ""}" title="В фокус сегодня" onclick="addFocus('article', '${a.project}:${a.item}', ${JSON.stringify(a.text.split(" — ")[0]).replace(/"/g, "&quot;")})">${inFocus("article", a.project + ":" + a.item) ? "★" : "☆"}</button>
+        <button class="x-btn" title="${a.hidden ? "Вернуть на панель" : "Убрать с панели (в роадмапе статья останется)"}" onclick="hideArticle('${a.project}', '${a.item}', ${!a.hidden})">${a.hidden ? "↩" : "×"}</button>
+      </div>`).join("") || `<div class="muted small" style="padding:8px 0">Нет</div>`}</div>`;
+  }).join("");
+  return `<section class="area">${head}<div class="zones arts">${cols}</div></section>`;
+}
+async function loadArticles() {
+  if (!S.blocks.includes("articles")) return;
+  try { S.articles = (await api("/api/articles")).articles; render(); } catch (e) { /* next tick */ }
+}
+async function articleStatus(pid, item, status) {
+  await api(`/api/projects/${pid}/article_status`, { item, status });
+  const a = S.articles.find(x => x.project === pid && x.item === item); if (a) a.status = status;
+  render();
+}
+async function articleDone(pid, item, box) {
+  box.disabled = true;
+  await api(`/api/projects/${pid}/check`, { item, done: true });
+  S.articles = S.articles.filter(x => !(x.project === pid && x.item === item));
+  toast("Отмечена как опубликованная в роадмапе проекта"); render(); load();
+}
+/* ---------------- focus ---------------- */
+const FOCUS_KIND = { project: "проект", article: "статья", aeman: "aeman", own: "своя" };
+function splitTitle(text) {
+  const close = text.startsWith("«") ? text.indexOf("»") : 0;
+  const i = text.indexOf(" — ", Math.max(close, 0));
+  return i < 0 ? [text, ""] : [text.slice(0, i), text.slice(i + 3)];
+}
+const inFocus = (type, ref) => S.focus.some(f => f.type === type && f.ref === ref);
+function focusBlock() {
+  const today = new Date().toDateString();
+  const items = S.focus;
+  const open = items.filter(f => !f.done_at).length;
+  return `<section class="area focus"><h2 class="area-title">В фокусе сегодня <span>${open ? open + " осталось" : items.length ? "всё сделано" : ""}</span></h2>
+    <div class="focus-box">
+      ${items.length ? `<ul class="focus-list">${items.map(f => {
+        const [title, rest] = f.type === "article" ? splitTitle(f.text) : [f.text, ""];
+        const old = !f.done_at && new Date(f.added * 1000).toDateString() !== today;
+        const open = f.type === "project" ? `openDetail('${f.ref}')` : f.type === "article" && f.project ? `openDetail('${f.project}')` : f.type === "aeman" ? `S.page='aeman'; localStorage.setItem('page','aeman'); S.openTasks.add('${f.ref}'); render()` : "";
+        return `<li class="${f.done_at ? "done" : ""} ${f.gone ? "gone" : ""}" draggable="true" data-id="${f.id}">
+          <input type="checkbox" ${f.done_at ? "checked" : ""} title="Сделано сегодня" onchange="focusDone('${f.id}', this.checked)">
+          <span class="kind fk-${f.type} ${f.zone ? "zone-" + f.zone : ""}">${FOCUS_KIND[f.type]}</span>
+          <div class="ft">${open ? `<a href="#" onclick="event.preventDefault(); ${open}">${md(title)}</a>` : md(title)}
+            ${f.meta || f.gone || old || rest ? `<div class="fm">${[f.gone ? (f.type === "article" ? "уже нет в роадмапе" : f.type === "aeman" ? "закрыта или отложена в aeman" : "проекта больше нет") : "", old ? "в фокусе с " + date(f.added) : "", f.meta ? md(f.meta) : "", rest ? md(rest) : ""].filter(Boolean).join(" · ")}</div>` : ""}</div>
+          <button class="x-btn" title="Убрать из фокуса" onclick="focusRemove('${f.id}')">×</button></li>`;
+      }).join("")}</ul>` : `<div class="muted small">Отметьте ☆ у карточки, статьи или задачи aeman, чтобы она появилась здесь, или впишите свою задачу ниже.</div>`}
+      <form class="addrow" onsubmit="event.preventDefault(); addOwn(this)"><input type="text" name="text" placeholder="Своя задача на сегодня" autocomplete="off"><button class="btn">Добавить</button></form>
+    </div></section>`;
+}
+async function loadFocus() { try { S.focus = (await api("/api/focus")).focus; render(); } catch (e) { /* next tick */ } }
+async function addFocus(type, ref, text) {
+  if (inFocus(type, ref)) return toast("Уже в фокусе сегодня");
+  S.focus = (await api("/api/focus/add", { type, ref, text: text || "" })).focus; render(); toast("Добавлено в фокус сегодня");
+}
+async function addOwn(f) {
+  const text = f.text.value.trim(); if (!text) return;
+  S.focus = (await api("/api/focus/add", { type: "own", text })).focus; render();
+  setTimeout(() => { const i = document.querySelector(".focus .addrow input"); if (i) i.focus(); }, 0);
+}
+async function focusDone(id, done) { S.focus = (await api("/api/focus/done", { id, done })).focus; render(); }
+async function focusRemove(id) { S.focus = (await api("/api/focus/remove", { id })).focus; render(); }
+let dragId = null;
+document.addEventListener("dragstart", e => { const li = e.target.closest?.(".focus-list li"); if (li) { dragId = li.dataset.id; li.classList.add("dragging"); } });
+document.addEventListener("dragend", e => { document.querySelectorAll(".focus-list li.dragging").forEach(x => x.classList.remove("dragging")); });
+document.addEventListener("dragover", e => { if (dragId && e.target.closest?.(".focus-list li")) e.preventDefault(); });
+document.addEventListener("drop", async e => {
+  const li = e.target.closest?.(".focus-list li"); if (!dragId || !li || li.dataset.id === dragId) return;
+  e.preventDefault();
+  const order = S.focus.map(f => f.id).filter(x => x !== dragId);
+  order.splice(order.indexOf(li.dataset.id), 0, dragId); dragId = null;
+  S.focus = (await api("/api/focus/move", { order })).focus; render();
+});
+async function hideTask(id, hidden) {
+  await api("/api/aeman/hide", { key: id, hidden });
+  const t = S.aeman.tasks.find(x => x.id === id); if (t) t.hidden = hidden;
+  render(); toast(hidden ? "Задача убрана с панели; вернуть — кнопкой «Убранные с панели»" : "Задача снова на панели");
+}
+async function hideArticle(pid, item, hidden) {
+  await api("/api/articles/hide", { key: pid + ":" + item, hidden });
+  const a = S.articles.find(x => x.project === pid && x.item === item); if (a) a.hidden = hidden;
+  render(); toast(hidden ? "Статья убрана с панели; вернуть — кнопкой «Убранные с панели»" : "Статья снова на панели");
+}
+async function loadAeman() {
+  try { S.aeman = await api("/api/aeman"); render(); } catch (e) { /* next tick */ }
+}
+
+function card(p) {
+  const done = p.tasks_done ?? (p.tasks_total - p.tasks_open);
+  const pct = p.tasks_total ? Math.round(done / p.tasks_total * 100) : 0;
+  const staleDaysAgo = Math.round((Date.now() / 1000 - p.last_update) / 86400);
+  const links = (p.links || []).slice(0, 3).map(l => `<a class="lk" href="${esc(l.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()"><span class="k">${LINK[l.kind] || "Web"}</span>${esc(l.label)}</a>`).join("");
+  return `<article class="card ${p.stale ? "stale" : ""} ${p.closed ? "closed" : ""} ${p.hidden ? "hidden" : ""}" data-id="${p.id}" onclick="openDetail('${p.id}')">
+    <div class="card-head"><h2>${esc(p.title)}</h2>
+      <button class="pin-btn ${inFocus("project", p.id) ? "on" : ""}" title="${inFocus("project", p.id) ? "Уже в фокусе сегодня" : "В фокус сегодня"}" onclick="event.stopPropagation(); addFocus('project', '${p.id}')">${inFocus("project", p.id) ? "★" : "☆"}</button>
+      <button class="hide-btn" title="${p.hidden ? "Вернуть на панель" : "Убрать с панели"}" onclick="event.stopPropagation(); setHidden('${p.id}', ${!p.hidden})">${p.hidden ? "↩" : "×"}</button></div>
+    ${p.live || p.stale || p.closed || p.hidden ? `<div class="badges">
+      ${p.live ? `<span class="badge live">открыт</span>` : ""}
+      ${p.stale ? `<span class="badge stale">${staleDaysAgo} дн. без обновлений</span>` : ""}
+      ${p.closed ? `<span class="badge">закрыт</span>` : ""}
+      ${p.hidden ? `<span class="badge">скрыт</span>` : ""}</div>` : ""}
+    <p class="desc">${esc(p.description)}</p>
+    <div class="metrics">
+      <div class="metric ${p.stale ? "bad" : ""}"><div class="v">${agoShort(p.last_update)}</div><div class="l">обновление</div></div>
+      <div class="metric"><div class="v">${p.tasks_open}</div><div class="l">в очереди</div></div>
+      <div class="metric"><div class="v">${p.articles_open || 0}</div><div class="l">статей ждут</div></div>
+      <div class="metric"><div class="v">${p.issues_open}</div><div class="l">issues</div></div>
+    </div>
+    <div class="progress" title="Сделано ${done} из ${p.tasks_total}"><i style="width:${pct}%"></i></div>
+    ${p.last_human ? `<div class="last"><b>Последнее:</b> ${md(p.last_what)}</div>` : ""}
+    ${p.next ? `<div class="next"><b>Дальше:</b> ${md(p.next)}</div>` : ""}
+    ${links ? `<div class="links-mini">${links}</div>` : ""}
+    <div class="card-foot">
+      <span style="flex:1"></span>
+      ${p.stale ? `<button class="btn small danger" onclick="event.stopPropagation(); snooze('${p.id}')">Продлить</button>` : ""}
+      <button class="btn small ${p.unread ? "unread" : ""}" ${p.unread ? `title="Claude ответил — вы ещё не читали"` : ""} onclick="event.stopPropagation(); openDetail('${p.id}', 'chat')">Чат</button>
+      <button class="btn small primary local-only" onclick="event.stopPropagation(); openProject('${p.id}', this)">Открыть проект</button>
+    </div>
+  </article>`;
+}
+
+async function openDetail(id, view) {
+  S.tab = "open"; S.showAllDone = false; S.view = view || "overview";
+  if (location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
+  $("#overlay").classList.add("on");
+  $("#panel").innerHTML = `<div class="panel-head"><h2>Загрузка…</h2></div>`;
+  S.detail = await api("/api/projects/" + id);
+  renderDetail();
+  if (S.view === "chat") startChat();
+}
+function closeDetail() {
+  $("#overlay").classList.remove("on"); S.detail = null; stopChat();
+  history.replaceState(null, "", location.pathname);
+}
+function setView(v) {
+  S.view = v; renderDetail();
+  if (v === "chat") startChat(); else stopChat();
+}
+
+function renderDetail() {
+  const p = S.detail; if (!p) return;
+  const left = daysLeft(p.stale_at);
+  const staleNote = p.closed ? "Проект закрыт — рамка не включается"
+    : p.stale ? `Нет обновлений ${Math.round((Date.now() / 1000 - Math.max(p.last_update, p.snoozed_at || 0)) / 86400)} дн. — карточка подсвечена`
+    : `Красная рамка появится ${date(p.stale_at)} (через ${left} дн.)` + (p.snoozed_at ? ` · продлено ${date(p.snoozed_at)}` : "");
+  const head = `
+  <div class="panel-head">
+    <button class="close" onclick="closeDetail()" title="Закрыть (Esc)">×</button>
+    <h2>${esc(p.title)}</h2>
+    <p class="desc">${esc(p.description)}</p>
+    <div class="actions">
+      <button class="btn primary local-only" onclick="openProject('${p.id}', this)">Открыть проект</button>
+      <select title="В каком блоке панели показывать проект" onchange="act('area', { area: this.value })">
+        <option value="code" ${p.area === "code" ? "selected" : ""}>Блок «Код»</option>
+        <option value="biz" ${p.area === "biz" ? "selected" : ""}>Блок «Бизнес и медиа»</option>
+      </select>
+      <button class="btn ${p.stale ? "danger" : ""}" onclick="snooze('${p.id}')" title="Ещё ${S.staleDays} дней без красной рамки">Продлить обновление</button>
+      <button class="btn" onclick="setHidden('${p.id}', ${!p.hidden})">${p.hidden ? "Вернуть на панель" : "Убрать с панели"}</button>
+      ${p.live_sessions.length ? `<span class="badge live">открыт в терминале: ${p.live_sessions.map(s => esc(s.tab_title || s.tty)).join(", ")}</span>` : ""}
+      <span class="stale-note ${p.stale ? "bad" : ""}">${staleNote}</span>
+    </div>
+    <div class="viewtabs">
+      <button class="${S.view !== "chat" ? "on" : ""}" onclick="setView('overview')">Обзор</button>
+      <button class="${S.view === "chat" ? "on" : ""} ${p.unread && S.view !== "chat" ? "unread" : ""}" onclick="setView('chat')">Чат с Claude</button>
+    </div>
+  </div>`;
+  $("#panel").innerHTML = head + (S.view === "chat" ? chatView(p) : overview(p));
+  if (S.view === "chat") renderChat(true);
+}
+
+const SECTION_ORDER = ["next", "manual", "waiting", "articles", "courses", "other", "issue", "later", "done"];
+function groupBySection(items) {
+  const groups = [];
+  for (const i of items) {
+    const name = i.kind === "issue" ? "Issues на GitHub" : (i.section || KIND[i.kind] || "Прочее");
+    let g = groups.find(x => x.name === name);
+    if (!g) groups.push(g = { name, kind: i.kind, items: [] });
+    g.items.push(i);
+  }
+  return groups.sort((a, b) => SECTION_ORDER.indexOf(a.kind) - SECTION_ORDER.indexOf(b.kind));
+}
+
+function overview(p) {
+  const items = p.items;
+  const open = items.filter(i => !i.done), done = items.filter(i => i.done);
+  const shown = S.tab === "open" ? open : S.tab === "done" ? done : items;
+  const doneSorted = S.tab === "done" ? [...shown].sort((a, b) => (b.date || 0) - (a.date || 0)) : shown;
+  const limit = S.tab === "open" || S.showAllDone ? doneSorted.length : 40;
+  const visibleItems = doneSorted.slice(0, limit);
+  const roadmap = S.tab === "done"
+    ? `<ul class="items">${visibleItems.map(itemRow).join("")}</ul>`
+    : groupBySection(visibleItems).map(g => `<h4 class="sec">${esc(g.name)} <span>${g.items.length}</span></h4><ul class="items">${g.items.map(itemRow).join("")}</ul>`).join("");
+  const nextList = items.filter(i => !i.done && (i.kind === "next" || i.kind === "manual") && i.text !== p.next).slice(0, 4);
+  return `
+  ${p.about ? `<section class="block"><h3>Что это</h3><div class="about">${md(p.about)}</div></section>` : ""}
+  <div class="two-wrap"><div class="two">
+    <section class="block"><h3>Последнее обновление</h3>
+      <div class="upd-main"><span class="upd-when">${date(p.last_update)}</span> · <span class="upd-src">${ago(p.last_update)}</span></div>
+      <div class="upd-text">${p.last_human ? md(p.last_what) : `<span class="muted">Пересказ готовится…</span>`}</div>
+      ${p.recent_commits && p.recent_commits.length ? `<details class="raw"><summary>Что менялось в коде</summary><ul class="upd-list">${p.recent_commits.map(c => `<li><span>${date(c.ts)}</span><span>${esc(c.subject)} <i>· ${esc(c.repo)}</i></span></li>`).join("")}</ul></details>` : ""}
+    </section>
+    <section class="block"><h3>Дальше на очереди</h3>
+      <div class="next-big">${p.next ? md(p.next) : `<span class="muted">Следующий шаг не записан</span>`}</div>
+      ${nextList.map(i => `<div class="next-more">• ${md(i.text)}</div>`).join("")}
+    </section>
+  </div></div>
+  <section class="block"><h3>Ссылки</h3>
+    <div class="links-full">${p.links.length ? p.links.map(l => `<a class="lk" href="${esc(l.url)}" target="_blank" rel="noopener"><span class="k">${LINK[l.kind] || "Web"}</span>${esc(l.label)}${l.custom ? `<button class="x" title="Удалить ссылку" onclick="event.preventDefault(); delLink('${esc(l.url)}')">×</button>` : ""}</a>`).join("") : `<span class="muted">Ссылок пока нет</span>`}</div>
+    <form class="addrow" onsubmit="event.preventDefault(); addLink(this)">
+      <input type="text" name="label" placeholder="Название (Telegram-канал, сайт…)" style="max-width:240px">
+      <input type="text" name="url" placeholder="https://…" required>
+      <button class="btn">Добавить ссылку</button>
+    </form>
+  </section>
+  <section class="block"><h3><span>Роадмап</span><span class="grow"></span>
+      <span class="tabs">
+        <button class="${S.tab === "open" ? "on" : ""}" onclick="setTab('open')">Очередь · ${open.length}</button>
+        <button class="${S.tab === "done" ? "on" : ""}" onclick="setTab('done')">Сделано · ${done.length}</button>
+        <button class="${S.tab === "all" ? "on" : ""}" onclick="setTab('all')">Всё · ${items.length}</button>
+      </span></h3>
+    ${p.backlog_file ? `<div class="muted small">Файл роадмапа: <code>${esc(p.backlog_file.replace(/^\/Users\/[^/]+/, "~"))}</code> — галочки и новые пункты пишутся прямо в него</div>` : ""}
+    <form class="addrow" style="margin:8px 0 6px" onsubmit="event.preventDefault(); addItem(this)">
+      <input type="text" name="text" placeholder="Новый шаг: результат, публикация, встреча, решение…" required>
+      <button class="btn">Добавить</button>
+    </form>
+    ${roadmap || `<div class="muted">Пусто</div>`}
+    ${doneSorted.length > limit ? `<button class="btn small more" onclick="S.showAllDone=true; renderDetail()">Показать ещё ${doneSorted.length - limit}</button>` : ""}
+  </section>
+  <section class="block"><h3>Сессии Claude</h3>
+    ${p.session_list.length ? `<ul class="sessions">${p.session_list.map(s => `<li>
+      ${s.live ? `<span class="badge live">идёт</span>` : ""}
+      <span class="st" title="${esc(s.id)}">${esc(s.title || s.id)}</span>
+      <span class="sm">${dateTime(s.mtime)}</span>
+      <select class="pin" title="Это сессия другого проекта" onchange="pinSession('${s.id}', this.value)"><option value="">перенести в…</option>${S.projects.filter(x => x.id !== p.id).sort((a, b) => a.title.localeCompare(b.title, "ru")).map(x => `<option value="${x.id}">${esc(x.title)}</option>`).join("")}</select></li>`).join("")}</ul>`
+      : `<span class="muted">Сессий с этим проектом не найдено — «Открыть проект» запустит новую</span>`}
+  </section>
+  <section class="block"><h3>Где лежит</h3>
+    <div class="paths">${p.home ? "папка проекта: " + esc(p.home) + "<br>" : ""}память: ${esc(p.file)}${p.repos.length ? "<br>репозитории: " + p.repos.map(esc).join(", ") : ""}</div>
+  </section>`;
+}
+
+const KIND_LABEL = { next: "", waiting: "ждёт", articles: "статья", courses: "курс", later: "позже", done: "", issue: "issue", manual: "", other: "", task: "", event: "" };
+function itemRow(i) {
+  const meta = [];
+  if (S.tab !== "open" && i.section && S.tab === "done") meta.push(esc(i.section));
+  if (i.kind === "issue") meta.push(`${esc(i.source)} ${esc(i.label || "")}`);
+  if (i.date) meta.push(date(i.date));
+  if (i.url) meta.push(`<a href="${esc(i.url)}" target="_blank" rel="noopener">открыть</a>`);
+  const canDelete = i.kind !== "issue";
+  return `<li class="item ${i.done ? "done" : ""} ${i.kind === "next" && i.text === S.detail.next ? "next-item" : ""}">
+    <input type="checkbox" ${i.done ? "checked" : ""} ${i.kind === "issue" ? "disabled title='Закрывается на GitHub'" : ""} onchange="check('${i.id}', this.checked)">
+    <div class="t"><div class="tx">${md(i.text)}</div>${meta.length ? `<div class="m">${meta.join(" · ")}</div>` : ""}</div>
+    ${canDelete ? `<button class="del" title="Убрать из роадмапа" onclick="delItem('${i.id}')">×</button>` : ""}
+  </li>`;
+}
+
+/* ---------------- chat ---------------- */
+const C = { sid: null, offset: -1, messages: [], timer: null, busy: false, sessions: [], sending: false };
+
+function chatView(p) {
+  return `<section class="block chat">
+    <div class="chat-top">
+      <select id="chatSession" onchange="pickSession(this.value)"></select>
+      <span id="chatStatus" class="muted small"></span>
+    </div>
+    <div class="chat-log" id="chatLog"><div class="muted">Загружаю переписку…</div></div>
+    <form class="chat-input" onsubmit="event.preventDefault(); sendChat()">
+      <textarea id="chatText" rows="3" placeholder="Напишите Claude про этот проект… (⌘ + Enter — отправить)"></textarea>
+      <button class="btn primary" id="chatSend">Отправить</button>
+    </form>
+    <div class="muted small" id="chatHint"></div>
+  </section>`;
+}
+
+async function startChat() {
+  stopChat();
+  const p = S.detail;
+  const data = await api(`/api/projects/${p.id}/chat/sessions`);
+  C.sessions = data.sessions;
+  if (!C.sid || !C.sessions.some(s => s.id === C.sid) || C.pid !== p.id) {
+    // default: this project's own panel chat, then a terminal session of the project, else a new chat
+    const live = C.sessions.find(s => s.live);
+    C.sid = p.chat_session || (live ? live.id : "");
+  }
+  C.pid = p.id; C.offset = -1; C.messages = [];
+  renderChat(true);
+  await pollChat();
+  C.timer = setInterval(pollChat, 1500);
+}
+async function markRead() {
+  const p = S.detail; if (!p || document.hidden) return;
+  await api(`/api/projects/${p.id}/chat_read`, {}).catch(() => {});
+  p.unread = false;
+  const c = S.projects.find(x => x.id === p.id); if (c && c.unread) { c.unread = false; render(); }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.detail && S.view === "chat") markRead(); });
+function stopChat() { clearInterval(C.timer); C.timer = null; }
+function pickSession(v) { C.sid = v; C.offset = -1; C.messages = []; renderChat(true); pollChat(); }
+
+async function pollChat() {
+  if (!C.sid || !S.detail || S.view !== "chat") { renderChat(); return; }
+  try {
+    const r = await api(`/api/sessions/${C.sid}/log?after=${C.offset}`);
+    const fresh = C.offset < 0;
+    if (fresh) C.messages = r.messages; else C.messages.push(...r.messages);
+    C.offset = r.offset; C.busy = r.busy; C.truncated = r.truncated || C.truncated && !fresh;
+    if (r.messages.length || fresh) renderChat(); else renderStatus();
+    if (fresh || r.messages.some(m => m.role === "assistant")) markRead();
+  } catch (e) { /* keep polling */ }
+}
+
+function renderStatus() {
+  const s = C.sessions.find(x => x.id === C.sid);
+  const st = $("#chatStatus"); if (!st) return;
+  st.innerHTML = C.busy ? `<span class="dot"></span> Claude работает…` : (s && s.live ? "Сессия открыта в терминале — сообщение будет набрано в её вкладке" : C.sid ? "Ответ придёт сюда" : "");
+  const hint = $("#chatHint");
+  if (hint) hint.textContent = s && s.live
+    ? "Это живая сессия из Terminal: вы видите её переписку, а ваше сообщение набирается в её вкладке. Если Claude там спросит разрешение — ответьте в терминале."
+    : "Claude работает в фоне, без терминала, в обычном режиме разрешений. Переписка сохраняется — её можно продолжить и отсюда, и через «Открыть проект».";
+}
+
+function renderChat(rebuildSelect) {
+  const sel = $("#chatSession");
+  if (!sel) return;
+  if (rebuildSelect) {
+    sel.innerHTML = `<option value="">＋ Новый чат по проекту</option>` + C.sessions.map(s =>
+      `<option value="${s.id}" ${s.id === C.sid ? "selected" : ""}>${s.live ? "● терминал: " : ""}${esc(s.title)}${s.mtime ? " · " + dateTime(s.mtime) : ""}</option>`).join("");
+    sel.value = C.sid || "";
+  }
+  const log = $("#chatLog");
+  const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+  const msgs = C.messages.slice(-300);
+  log.innerHTML = !C.sid ? `<div class="muted">Новый разговор: Claude получит контекст проекта (память, папку, роадмап). Спросите что угодно или дайте задачу.</div>`
+    : (C.truncated ? `<div class="muted small">Показан конец длинной переписки</div>` : "") +
+      (msgs.length ? msgs.map(msgRow).join("") : `<div class="muted">Сообщений пока нет</div>`);
+  if (nearBottom || rebuildSelect) log.scrollTop = log.scrollHeight;
+  renderStatus();
+}
+
+function msgRow(m) {
+  if (m.role === "tool") return `<div class="msg tool">⚙ ${esc(m.text)}</div>`;
+  if (m.role === "event") return `<div class="msg event">${esc(m.text)}</div>`;
+  return `<div class="msg ${m.role}"><div class="bubble">${m.role === "assistant" ? mdBlock(m.text) : esc(m.text).replace(/\n/g, "<br>")}</div></div>`;
+}
+
+function mdBlock(src) {
+  const parts = String(src).split(/```/);
+  return parts.map((part, i) => {
+    if (i % 2) return `<pre><code>${esc(part.replace(/^[\w-]*\n/, ""))}</code></pre>`;
+    return part.split(/\n{2,}/).map(para => {
+      const lines = para.split("\n");
+      if (lines.every(l => /^\s*([-*]|\d+\.)\s+/.test(l) || !l.trim()))
+        return `<ul>${lines.filter(l => l.trim()).map(l => `<li>${inline(l.replace(/^\s*([-*]|\d+\.)\s+/, ""))}</li>`).join("")}</ul>`;
+      if (/^#{1,4}\s/.test(para)) return `<p><b>${inline(para.replace(/^#{1,4}\s+/, ""))}</b></p>`;
+      if (lines.length > 1 && lines.every(l => /^\s*\|/.test(l))) {
+        const rows = lines.filter(l => !/^\s*\|?\s*:?-{2,}/.test(l)).map(l => l.trim().replace(/^\||\|$/g, "").split("|"));
+        return `<table>${rows.map((r, ri) => `<tr>${r.map(c => ri ? `<td>${inline(c.trim())}</td>` : `<th>${inline(c.trim())}</th>`).join("")}</tr>`).join("")}</table>`;
+      }
+      return `<p>${lines.map(inline).join("<br>")}</p>`;
+    }).join("");
+  }).join("");
+}
+function inline(s) {
+  return esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+}
+
+async function sendChat() {
+  const box = $("#chatText"); const text = box.value.trim();
+  if (!text || C.sending) return;
+  C.sending = true; $("#chatSend").disabled = true;
+  try {
+    const r = await api(`/api/projects/${S.detail.id}/chat`, { session: C.sid || null, text });
+    if (!r.ok) throw new Error(r.error);
+    box.value = "";
+    if (!C.sid || C.sid !== r.session) {
+      C.sid = r.session; C.offset = -1; C.messages = [];
+      const data = await api(`/api/projects/${S.detail.id}/chat/sessions`); C.sessions = data.sessions;
+      renderChat(true);
+    }
+    C.busy = true; renderStatus();
+    if (r.via === "terminal") toast("Набрал сообщение во вкладке терминала");
+  } catch (e) { toast("Не отправилось: " + e.message); }
+  finally { C.sending = false; const b = $("#chatSend"); if (b) b.disabled = false; }
+}
+document.addEventListener("keydown", e => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && document.activeElement && document.activeElement.id === "chatText") { e.preventDefault(); sendChat(); }
+});
+
+function setTab(t) { S.tab = t; S.showAllDone = false; renderDetail(); }
+function syncCard(p) {
+  const idx = S.projects.findIndex(x => x.id === p.id);
+  if (idx >= 0) {
+    const { items, session_list, live_sessions, updates, about, file, dirs, git, recent_commits, ...cardFields } = p;
+    S.projects[idx] = { ...S.projects[idx], ...cardFields, links: p.links.slice(0, 6) };
+  }
+  render();
+}
+async function act(action, body) {
+  const p = await api(`/api/projects/${S.detail.id}/${action}`, body);
+  S.detail = p; renderDetail(); syncCard(p);
+}
+const check = (item, done) => act("check", { item, done });
+const addItem = f => act("add_item", { text: f.text.value });
+const delItem = item => act("delete_item", { item });
+const addLink = f => act("add_link", { label: f.label.value, url: f.url.value });
+const delLink = url => act("delete_link", { url });
+
+async function pinSession(sid, pid) {
+  if (!pid) return;
+  await api(`/api/projects/${pid}/pin_session`, { session: sid });
+  toast("Сессия перенесена в «" + (S.projects.find(x => x.id === pid)?.title || pid) + "»");
+  S.detail = await api("/api/projects/" + S.detail.id); renderDetail(); load();
+}
+async function snooze(id) {
+  const p = await api(`/api/projects/${id}/snooze`, {});
+  if (S.detail && S.detail.id === id) { S.detail = p; renderDetail(); }
+  syncCard(p);
+  toast(`Продлено: рамка не появится до ${date(p.stale_at)}`);
+}
+async function setHidden(id, hidden) {
+  const p = await api(`/api/projects/${id}/${hidden ? "hide" : "unhide"}`, {});
+  if (S.detail && S.detail.id === id) { if (hidden) closeDetail(); else { S.detail = p; renderDetail(); } }
+  syncCard(p);
+  toast(hidden ? `«${p.title}» убран с панели — вернуть можно во вкладке «Скрытые»` : `«${p.title}» снова на панели`);
+}
+async function openProject(id, btn) {
+  const label = btn.textContent; btn.disabled = true; btn.textContent = "Открываю…";
+  try {
+    const r = await api(`/api/projects/${id}/open`, {});
+    if (!r.ok) throw new Error(r.error);
+    toast(r.action === "focused" ? `Переключил на вкладку ${r.title || r.tty}` : "Запустил новую сессию Claude в Terminal — она соберёт сводку по проекту");
+    setTimeout(load, 4000);
+  } catch (e) { toast("Не получилось: " + e.message); }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
+
+/* ---------------- phone ---------------- */
+let qrLib = null;
+async function qrImg(text) {
+  if (!qrLib) qrLib = new Promise((ok, fail) => { const s = document.createElement("script"); s.src = "/static/qrcode.js"; s.onload = ok; s.onerror = fail; document.head.appendChild(s); });
+  await qrLib;
+  const q = qrcode(0, "M"); q.addData(text); q.make();
+  return q.createImgTag(6, 0);
+}
+async function openPhone() {
+  $("#phone").classList.add("on");
+  const box = $("#phoneBox");
+  box.innerHTML = `<button class="close" onclick="closePhone()">×</button><h2>Телефон</h2><div class="muted">Загрузка…</div>`;
+  const d = await api("/api/devices");
+  const devices = d.devices.length ? `<ul class="devices">${d.devices.map(x => `<li><span><b>${esc(x.name)}</b> · привязан ${date(x.created)} · был ${ago(x.seen)}</span>
+      <button class="btn small danger" onclick="revokeDevice('${x.id}')">Отвязать</button></li>`).join("")}</ul>` : `<div class="muted small">Пока ни одного.</div>`;
+  box.innerHTML = `<button class="close" onclick="closePhone()">×</button><h2>Телефон</h2>
+    <div class="muted">Телефон подключается к панели через Tailscale — частную сеть между вашими устройствами. Из интернета панель не видна, а каждый телефон получает свой ключ, который можно отозвать.</div>
+    <div class="qr-row">
+      <div class="qr-card"><h3>1. Приложение</h3><div class="muted small">Отсканируйте камерой телефона и установите APK</div>
+        <div class="qr" id="qrApk"></div><div class="small"><a href="${esc(d.apk)}" target="_blank" rel="noopener">ссылка на APK</a></div></div>
+      <div class="qr-card"><h3>2. Привязка</h3><div class="muted small" id="pairNote">${d.url ? "Код действует 10 минут и срабатывает один раз" : ""}</div>
+        <div id="pairArea">${d.url ? `<button class="btn primary" style="margin-top:14px" onclick="showPair()">Показать код привязки</button>`
+          : `<div style="margin-top:14px">Tailscale на маке не запущен. Установите его, войдите тем же аккаунтом, что и на телефоне, и откройте это окно снова.</div>`}</div></div>
+    </div>
+    <h3 style="margin:20px 0 0;font-size:14px">Привязанные телефоны</h3>${devices}
+    ${d.url ? `<div class="muted small" style="margin-top:12px">Адрес панели в Tailscale: <code>${esc(d.url)}</code></div>` : ""}`;
+  $("#qrApk").innerHTML = await qrImg(d.apk);
+}
+async function showPair() {
+  const r = await api("/api/devices/pair", {});
+  if (!r.ok) { toast(r.error); return; }
+  $("#pairArea").innerHTML = `<div class="qr">${await qrImg(r.link)}</div><div class="small muted">В приложении нажмите «Сканировать код привязки»</div>`;
+  clearTimeout(showPair._t); showPair._t = setTimeout(() => { if ($("#pairArea")) $("#pairArea").innerHTML = `<button class="btn primary" style="margin-top:14px" onclick="showPair()">Код устарел — показать новый</button>`; }, 600000);
+}
+async function revokeDevice(id) { await api("/api/devices/revoke", { id }); toast("Телефон отвязан"); openPhone(); }
+function closePhone() { $("#phone").classList.remove("on"); }
+$("#phone").addEventListener("click", e => { if (e.target.id === "phone") closePhone(); });
+
+$("#pages").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  S.page = b.dataset.p; localStorage.setItem("page", S.page); if (S.detail) closeDetail(); render(); window.scrollTo(0, 0);
+});
+$("#blocks").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const on = S.blocks.includes(b.dataset.b);
+  if (on && S.blocks.length === 1) return toast("Хотя бы один блок должен быть включён");
+  S.blocks = on ? S.blocks.filter(x => x !== b.dataset.b) : [...S.blocks, b.dataset.b];
+  localStorage.setItem("blocks", JSON.stringify(S.blocks));
+  render(); if (!on && b.dataset.b === "articles") loadArticles();
+});
+$("#q").addEventListener("input", e => { S.q = e.target.value; render(); });
+$("#sort").addEventListener("change", e => { S.sort = e.target.value; render(); });
+$("#filter").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  S.filter = b.dataset.f; [...$("#filter").children].forEach(x => x.classList.toggle("on", x === b)); render();
+});
+$("#refresh").addEventListener("click", async e => {
+  e.target.disabled = true; e.target.textContent = "Сканирую…";
+  try { await api("/api/refresh", {}); await load(); toast("Готово. GitHub обновится в фоне за минуту"); }
+  finally { e.target.disabled = false; e.target.textContent = "Обновить"; }
+});
+$("#overlay").addEventListener("click", e => { if (e.target.id === "overlay") closeDetail(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") closePhone(); if (e.key === "Escape" && S.detail && document.activeElement?.id !== "chatText") closeDetail(); });
+
+load().then(() => { const [id, view] = location.hash.slice(1).split("/"); if (id && S.projects.some(p => p.id === id)) openDetail(id, view); });
+setInterval(() => { if (!document.hidden) { load(); loadAeman(); loadArticles(); loadFocus(); } }, 60000);
+loadFocus();
+loadAeman(); loadArticles();
+</script>
+</body>
+</html>

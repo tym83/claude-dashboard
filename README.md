@@ -1,0 +1,64 @@
+# claude-dashboard
+
+A local web panel for everything you do with Claude Code: every project on one screen, what has stalled, what is next, which articles wait for publication, and a chat with Claude on any project. It runs on your Mac and can be opened from an Android phone over Tailscale.
+
+[Русская версия](README.ru.md)
+
+## What it shows
+
+Each project in the Claude Code memory directory (`project_*.md`, listed in `MEMORY.md`) becomes a card with the time of the last update, open tasks, unpublished articles, open issues, the share of the roadmap that is done, a plain-language retelling of the last change (written by `claude -p --model haiku`) and the next step. A card gets a red border when the project has not been updated for 14 days; **Продлить** (extend) hides the border for another 14 days.
+
+The project details show what the project is, the last update, what is next, links, the Claude sessions that worked on it and the roadmap. Checkmarks and new items are written straight into the project's `BACKLOG.md`, so the panel and Claude sessions share one file.
+
+**Открыть проект** (open project) switches Terminal.app to the tab where a Claude session for the project is running, or opens a new one asked to collect what is done and what is next.
+
+**Чат с Claude** talks to Claude about the project. If a session runs in a Terminal tab, the panel shows its transcript and types the message into that tab; otherwise it runs `claude -p --resume` in the background and writes to the same transcript. A dot on the chat button marks an answer you have not read yet.
+
+The page has two tabs. **Проекты** (projects) holds the blocks below, each of which can be switched off in the header:
+
+- **В фокусе сегодня** (today's focus), on top of both tabs: a ☆ on a project, an article or an aeman task adds it here, and your own tasks are typed in directly. Items are checked off and reordered by dragging; unfinished ones carry over to the next day, done ones leave after a day.
+- **Статьи** (articles): unpublished articles and longreads from every roadmap, sorted into ready, in progress and planned by how the roadmap line describes them.
+- **Код** (code) and **Бизнес и медиа** (business and media): project cards, split by the section of `MEMORY.md` a project is listed in; a project can be moved by hand.
+
+**Задачи aeman** lists your open tasks on an aeman board, grouped by its colour zones. aeman keeps the board in a git repository; the panel keeps a shallow clone and pulls it every 5 minutes with the `gh` credentials. Any task or article can be removed from the panel with ×.
+
+## Phone
+
+When the Mac has a Tailscale address (`100.64.0.0/10`), the server also listens on it. Requests there need a device token that a phone gets once by scanning a single-use pairing QR code in the **Телефон** window; tokens are stored hashed and can be revoked there. The [Android app](https://github.com/tym83/claude-dashboard-android) shows the same panel and notifies you when Claude finishes an answer.
+
+## Run
+
+```sh
+python3 server.py                 # http://127.0.0.1:7733
+scripts/install-launchd.sh        # start it at login
+```
+
+Requirements: macOS with Terminal.app, Python 3.11+, `git`, `gh` (signed in) and `claude`. No third-party Python packages. On the first **Открыть проект** macOS asks to allow Python to control Terminal.
+
+## Where the data comes from
+
+| Source | Used for |
+| --- | --- |
+| `~/.claude/projects/<home>/memory/` | projects, descriptions, sections, open or closed status |
+| `BACKLOG.md` in the project's `home:` folder | the roadmap, next step and articles; checkmarks are written back |
+| folders mentioned in memory | git history (your own commits) |
+| GitHub via `gh` | repositories, pushes and issues |
+| `~/.claude/projects/*/*.jsonl` | which sessions worked on which project, chat transcripts |
+| `~/.claude/sessions/*.json`, Terminal.app | sessions running right now and their tabs |
+| the aeman board repository | your aeman tasks |
+
+Everything the panel adds itself (snoozes, hidden projects, focus, read marks, paired phones) lives in `~/.claude-dashboard/state.json`.
+
+## Settings
+
+| Variable | Default |
+| --- | --- |
+| `CLAUDE_DASH_PORT` | `7733` |
+| `CLAUDE_DASH_MEMORY` | `~/.claude/projects/<home>/memory` |
+| `CLAUDE_DASH_DATA` | `~/.claude-dashboard` |
+| `CLAUDE_DASH_AEMAN_REPO` | `aenix-org/aeman-db` |
+| `CLAUDE_DASH_AEMAN_USER` | `tym83` |
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE).
