@@ -345,7 +345,7 @@ async function api(path, body) {
 }
 function toast(msg) {
   const t = $("#toast"); t.textContent = msg; t.classList.add("on");
-  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), 3200);
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), Math.max(3200, msg.length * 55));
 }
 
 async function load() {
@@ -880,7 +880,10 @@ async function openProject(id, btn) {
   try {
     const r = await api(`/api/projects/${id}/open`, {});
     if (!r.ok) throw new Error(r.error);
-    toast(r.action === "focused" ? `Переключил на вкладку ${r.title || r.tty}` : "Запустил новую сессию Claude в Terminal — она соберёт сводку по проекту");
+    const place = r.where === "window" ? "в новом окне Terminal" : "в новой вкладке Terminal";
+    toast(r.action === "focused" ? `Переключил на вкладку ${r.title || r.tty}`
+      : r.action === "resumed" ? `Продолжил последнюю сессию проекта ${place}${r.title ? ": «" + r.title + "»" : ""}`
+      : `Запустил новую сессию Claude ${place}: она соберёт сводку по проекту`);
     setTimeout(load, 4000);
   } catch (e) { toast("Не получилось: " + e.message); }
   finally { btn.disabled = false; btn.textContent = label; }

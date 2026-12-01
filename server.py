@@ -510,6 +510,21 @@ class Sessions:
         return live
 
 
+def headless_sessions():
+    """Claude sessions running without a terminal (claude -p --resume/--session-id): session id -> pid."""
+    found = {}
+    for line in run(["ps", "-axo", "pid=,tty=,command="]).splitlines():
+        parts = line.split(None, 2)
+        if len(parts) < 3 or parts[1] != "??":
+            continue
+        if not re.match(r"(\S*/)?claude(\s|$)", parts[2]):
+            continue
+        m = re.search(r"--(?:resume|session-id)[ =]([0-9a-f-]{36})", parts[2])
+        if m:
+            found[m.group(1)] = int(parts[0])
+    return found
+
+
 # ---------------------------------------------------------------- terminal
 
 def applescript(script: str) -> str:
@@ -581,19 +596,50 @@ return "missing"''')
     return out.strip() == "ok"
 
 
-def launch_session(command: str) -> bool:
-    out = applescript(f'''tell application "Terminal"
+def launch_session(command: str) -> str:
+    """Run a command in a new Terminal tab; fall back to a new window, never to an existing tab.
+
+    Terminal's AppleScript cannot create tabs, so a new tab means pressing ⌘T. If another
+    app is frontmost at that moment the keystroke lands there, and typing into "the selected
+    tab" would hit a tab that already runs Claude. So the new tab is accepted only when its
+    tty did not exist before and nothing runs in it; otherwise the command gets a new window.
+    """
+    out = applescript(f'''set cmd to {as_string(command)}
+tell application "Terminal"
 activate
 if (count of windows) is 0 then
-do script {as_string(command)}
-return "ok"
+do script cmd
+return "window"
+end if
+set prevTTYs to {{}}
+repeat with w in windows
+repeat with t in tabs of w
+set end of prevTTYs to (tty of t)
+end repeat
+end repeat
+end tell
+tell application "System Events"
+repeat 20 times
+if frontmost of process "Terminal" then exit repeat
+delay 0.1
+end repeat
+if frontmost of process "Terminal" then
+tell process "Terminal" to keystroke "t" using command down
 end if
 end tell
-tell application "System Events" to tell process "Terminal" to keystroke "t" using command down
-delay 0.4
-tell application "Terminal" to do script {as_string(command)} in selected tab of front window
-return "ok"''')
-    return out.strip() == "ok"
+delay 0.6
+tell application "Terminal"
+try
+set t to selected tab of front window
+if (prevTTYs does not contain (tty of t)) and (busy of t is false) then
+do script cmd in t
+return "tab"
+end if
+end try
+do script cmd
+return "window"
+end tell''')
+    return out.strip()
 
 
 # ---------------------------------------------------------------- model
@@ -1033,6 +1079,34 @@ class Dashboard:
             target = live[0]
             if focus_tty(target["tty"]):
                 return {"ok": True, "action": "focused", "tty": target["tty"], "title": target.get("tab_title")}
+        # One project, one thread: if Claude is answering in the background right now, a second
+        # session would work on the same files in parallel and neither would know about the other.
+        own = card["chat_session"]
+        candidates = [s for s in card["session_list"] if s.get("primary") or s["id"] in launched]
+        if own and not any(s["id"] == own for s in candidates):
+            candidates.append({"id": own, "title": "Чат с панели", "mtime": 0})
+        headless = headless_sessions()
+        for s in candidates:
+            if s["id"] in headless or self.runner.busy(s["id"]):
+                return {"ok": False, "busy": True,
+                        "error": f"по проекту сейчас работает фоновая сессия «{(s.get('title') or 'Чат с панели')[:60]}». "
+                                 "Дождитесь, пока она закончит, иначе в проекте пойдут две параллельные работы; "
+                                 "потом кнопка откроет эту же сессию в терминале"}
+        # Otherwise continue the project's latest session instead of starting a parallel one.
+        def mtime(s):
+            if s.get("mtime"):
+                return s["mtime"]
+            path = chat.find_transcript(CLAUDE_DIR, s["id"])
+            return path.stat().st_mtime if path else 0
+        candidates = [s for s in candidates if chat.find_transcript(CLAUDE_DIR, s["id"])]
+        if candidates:
+            target = max(candidates, key=mtime)
+            command = f"cd {sh_quote(str(HOME))} && claude --resume {target['id']}"
+            where = launch_session(command)
+            if where not in ("tab", "window"):
+                return {"ok": False, "error": "Terminal не ответил (проверьте разрешение Automation)"}
+            return {"ok": True, "action": "resumed", "where": where, "session": target["id"],
+                    "title": target.get("title")}
         session_id = str(uuid.uuid4())
         prompt = (
             f"Проект «{card['title']}». Собери всю информацию по нему: memory-файл {card['file']}"
@@ -1043,10 +1117,11 @@ class Dashboard:
         )
         command = (f"cd {sh_quote(str(HOME))} && claude --session-id {session_id} "
                    f"-n {sh_quote(card['title'][:60])} {sh_quote(prompt)}")
-        if not launch_session(command):
+        where = launch_session(command)
+        if where not in ("tab", "window"):
             return {"ok": False, "error": "Terminal не ответил (проверьте разрешение Automation)"}
         self.state.update(lambda d: d["launched"].setdefault(pid, []).append(session_id))
-        return {"ok": True, "action": "launched", "session": session_id}
+        return {"ok": True, "action": "launched", "where": where, "session": session_id}
 
     def backlog_of(self, pid):
         proj = self.projects.get(pid)
