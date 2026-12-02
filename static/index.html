@@ -513,6 +513,7 @@ function limitsBlock() {
     }).join("") : `<div class="muted small">${esc(a.note || "данных пока нет")}</div>`;
     return `<div class="lim-card ${stale ? "stale" : ""}"><div class="lim-head"><b>${esc(a.service)}</b>
       <span>${esc([a.account, a.plan].filter(Boolean).join(" · "))}</span></div>${rows}
+      ${a.note && a.windows.length ? `<div class="lim-upd">${esc(a.note)}</div>` : ""}
       ${a.updated ? `<div class="lim-upd">${stale ? "по данным на " : "обновлено "}${dateTime(a.updated)}</div>` : ""}</div>`;
   }).join("");
   return `<section class="area limits"><div class="lim-grid">${cards}</div></section>`;

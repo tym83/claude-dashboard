@@ -4,13 +4,18 @@ Claude: Claude Code passes rate limits to the statusline; a wrapper
 (statusline-tee.py) saves them per account in ~/.claude-dashboard/limits/,
 so the account that is not logged in right now shows its last known state.
 Codex: its session logs carry rate_limits events.
-No credentials are read here.
+Kimi: the coding API's /usages, asked with the kimi CLI's own login (see
+kimi_usage.py); the drift-evolver account is asked from inside its pod.
 """
 import glob
 import json
 import os
+import subprocess
+import threading
 import time
 from pathlib import Path
+
+import kimi_usage
 
 WINDOW_NAMES = {300: "5 часов", 10080: "неделя", 43200: "месяц", 44640: "месяц"}
 CLAUDE_WINDOWS = {"five_hour": "5 часов", "seven_day": "неделя", "seven_day_opus": "неделя, Opus",
@@ -95,13 +100,59 @@ def codex(home: Path):
     return [{"service": "Codex", "account": "", "plan": "", "updated": None, "windows": []}]
 
 
-def kimi():
-    # Kimi does not write its quota anywhere on disk; reading it needs the account's login token.
-    return [{"service": "Kimi", "account": "мак", "plan": "", "updated": None, "windows": [],
-             "note": "нужен доступ к входу Kimi"},
-            {"service": "Kimi", "account": "кластер, drift-evolver", "plan": "", "updated": None, "windows": [],
-             "note": "нужен доступ к входу Kimi"}]
+KIMI_TTL = 600
+KUBE = ["kubectl", "--kubeconfig", os.path.expanduser("~/workshop.txt"), "--context", "admin@workshop", "-n", "tenant-kuberoot"]
+_kimi = {"mac": None, "cluster": None, "at": 0, "busy": False}
+_kimi_lock = threading.Lock()
+
+
+def _kimi_mac(home: Path):
+    windows, _ = kimi_usage.usage(home / ".kimi-code")
+    return windows
+
+
+def _kimi_cluster():
+    """Ask from inside the drift-evolver pod, as its own user, so the pod's login is refreshed in place."""
+    pod = subprocess.run(KUBE + ["get", "pods", "-o", "name", "-l", "app=drift-evolver"], capture_output=True, text=True, timeout=30).stdout.split()
+    if not pod:
+        pod = [p for p in subprocess.run(KUBE + ["get", "pods", "-o", "name"], capture_output=True, text=True, timeout=30).stdout.split() if "drift-evolver" in p]
+    if not pod:
+        raise RuntimeError("под drift-evolver не найден")
+    script = Path(kimi_usage.__file__).read_text() + '\nimport json as _j\nprint(_j.dumps(usage(Path("/work/kimi"))[0]))\n'
+    out = subprocess.run(KUBE + ["exec", "-i", pod[0], "--", "setpriv", "--reuid=1000", "--regid=1000", "--clear-groups",
+                                 "env", "HOME=/work", "python3", "-"], input=script, capture_output=True, text=True, timeout=60)
+    if out.returncode != 0:
+        raise RuntimeError((out.stderr or "ошибка запроса").strip().splitlines()[-1][:200])
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def _kimi_refresh(home: Path):
+    result = {}
+    for key, fn in (("mac", lambda: _kimi_mac(home)), ("cluster", _kimi_cluster)):
+        try:
+            result[key] = {"windows": fn(), "updated": time.time()}
+        except Exception as exc:  # keep the previous numbers and show why they are old
+            prev = _kimi.get(key) or {}
+            result[key] = {"windows": prev.get("windows", []), "updated": prev.get("updated"), "error": str(exc)[:200]}
+    with _kimi_lock:
+        _kimi.update(result, at=time.time(), busy=False)
+
+
+def kimi(home: Path):
+    with _kimi_lock:
+        stale = time.time() - _kimi["at"] > KIMI_TTL and not _kimi["busy"]
+        if stale:
+            _kimi["busy"] = True
+    if stale:
+        threading.Thread(target=_kimi_refresh, args=(home,), daemon=True).start()
+    out = []
+    for key, label in (("mac", "мак"), ("cluster", "drift-evolver")):
+        d = _kimi.get(key) or {}
+        note = d.get("error") or ("загружаю…" if not d else "")
+        out.append({"service": "Kimi", "account": label, "plan": "", "updated": d.get("updated"),
+                    "windows": d.get("windows", []), "note": note})
+    return out
 
 
 def snapshot(home: Path, data_dir: Path):
-    return {"accounts": claude(data_dir) + codex(home) + kimi(), "now": time.time()}
+    return {"accounts": claude(data_dir) + codex(home) + kimi(home), "now": time.time()}
