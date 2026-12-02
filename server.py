@@ -23,6 +23,7 @@ from pathlib import Path
 
 import backlog
 import aeman
+import limits
 import chat
 import remote
 from summaries import Summarizer
@@ -1371,6 +1372,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/projects":
             return self.send(200, {"projects": DASH.cards(), "scanned_at": DASH.scanned_at,
                                    "stale_days": STALE_SECONDS // 86400, "remote": self.remote})
+        if path == "/api/limits":
+            return self.send(200, limits.snapshot(HOME, DATA_DIR))
         if path == "/api/focus":
             return self.send(200, {"focus": DASH.focus()})
         if path == "/api/articles":

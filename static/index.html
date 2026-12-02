@@ -196,6 +196,22 @@ h4.sec span { color: var(--ink-3); font-weight: 500; font-size: 12px; }
 .task .tp i { display: block; height: 100%; background: var(--ok); }
 .task .tb { font-size: 12.5px; color: var(--ink-2); padding: 0 0 10px; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
 .arts { grid-template-columns: repeat(3, 1fr); }
+.limits { margin-bottom: 18px; }
+.lim-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+.lim-card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px 8px; font-size: 12px; }
+.lim-card.stale { opacity: .7; }
+.lim-head { display: flex; gap: 8px; align-items: baseline; margin-bottom: 5px; }
+.lim-head b { font-size: 13px; }
+.lim-head span { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lim-row { display: grid; grid-template-columns: 82px 1fr 38px; gap: 2px 8px; align-items: center; margin: 3px 0; }
+.lim-name { color: var(--ink-2); }
+.lim-bar { height: 6px; background: var(--chip); border-radius: 99px; overflow: hidden; }
+.lim-bar i { display: block; height: 100%; background: var(--ok); }
+.lim-bar i.warn { background: var(--warn); } .lim-bar i.bad { background: var(--stale); }
+.lim-pct { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.lim-pct.warn { color: var(--warn); } .lim-pct.bad { color: var(--stale); }
+.lim-reset { grid-column: 2 / span 2; color: var(--ink-3); font-size: 11px; margin-top: -2px; }
+.lim-upd { color: var(--ink-3); font-size: 11px; margin-top: 4px; }
 .focus-box { background: var(--surface); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); border-radius: var(--radius); padding: 10px 16px 14px; box-shadow: var(--shadow); }
 .focus-list { list-style: none; margin: 0; padding: 0; }
 .focus-list li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--line); cursor: grab; }
@@ -316,7 +332,7 @@ body.remote .local-only { display: none !important; }
 <script>
 const AREAS = { code: "Код: дистрибутивы, продукты, инженерия", biz: "Бизнес, клиенты, медиа и обучение" };
 const S = { page: localStorage.getItem("page") || "projects", showHidden: { aeman: false, articles: false },
-  blocks: JSON.parse(localStorage.getItem("blocks") || '["articles","code","biz"]').filter(b => b !== "aeman"), aeman: null, articles: null, focus: [], openTasks: new Set(), projects: [], filter: "active", sort: "attention", q: "", detail: null, tab: "open", showAllDone: false, staleDays: 14, view: "overview" };
+  blocks: JSON.parse(localStorage.getItem("blocks") || '["articles","code","biz"]').filter(b => b !== "aeman"), aeman: null, articles: null, focus: [], limits: null, openTasks: new Set(), projects: [], filter: "active", sort: "attention", q: "", detail: null, tab: "open", showAllDone: false, staleDays: 14, view: "overview" };
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const md = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
@@ -389,7 +405,7 @@ function render() {
   $("#q").placeholder = S.page === "aeman" ? "Поиск по задачам" : "Поиск по проектам и статьям";
   [...$("#pages").children].forEach(b => b.classList.toggle("on", b.dataset.p === S.page));
   $("#aemanCount").textContent = S.aeman ? S.aeman.tasks.filter(t => !t.hidden).length : "";
-  if (S.page === "aeman") { $("#main").innerHTML = focusBlock() + aemanBlock(); return; }
+  if (S.page === "aeman") { $("#main").innerHTML = limitsBlock() + focusBlock() + aemanBlock(); return; }
   if (!S.blocks.length) S.blocks = ["code"];
   [...$("#blocks").children].forEach(b => b.classList.toggle("on", S.blocks.includes(b.dataset.b)));
   const blocks = [];
@@ -400,7 +416,7 @@ function render() {
     blocks.push(`<section class="area"><h2 class="area-title">${AREAS[a]} <span>${part.length}</span></h2>
       <div class="grid">${part.length ? part.map(card).join("") : `<div class="empty">Ничего не найдено</div>`}</div></section>`);
   }
-  $("#main").innerHTML = focusBlock() + blocks.join("");
+  $("#main").innerHTML = limitsBlock() + focusBlock() + blocks.join("");
 }
 
 const ZONE_HINT = { red: "решить до конца дня", yellow: "всплыло за день", gray: "плановая работа", green: "браться, когда остальное закрыто", "": "ещё не на доске дня" };
@@ -471,6 +487,38 @@ async function articleDone(pid, item, box) {
   S.articles = S.articles.filter(x => !(x.project === pid && x.item === item));
   toast("Отмечена как опубликованная в роадмапе проекта"); render(); load();
 }
+/* ---------------- limits ---------------- */
+function untilLabel(ts) {
+  if (!ts) return "";
+  const m = Math.round((ts - Date.now() / 1000) / 60);
+  if (m <= 0) return "сброс уже прошёл";
+  if (m < 60) return `сброс через ${m} мин`;
+  if (m < 48 * 60) return `сброс через ${Math.floor(m / 60)} ч ${m % 60} мин`;
+  return `сброс через ${Math.round(m / 1440)} дн.`;
+}
+function limitsBlock() {
+  const L = S.limits;
+  if (!L) return "";
+  const claudeCount = L.accounts.filter(a => a.service === "Claude").length;
+  const accounts = L.accounts.slice();
+  if (claudeCount < 2) accounts.splice(claudeCount, 0, { service: "Claude", account: "второй аккаунт", windows: [], note: "появится, когда в нём откроется сессия Claude Code" });
+  const cards = accounts.map(a => {
+    const stale = a.updated && Date.now() / 1000 - a.updated > 6 * 3600;
+    const rows = a.windows.length ? a.windows.map(w => {
+      const pct = Math.max(0, Math.min(100, w.used));
+      const cls = pct >= 90 ? "bad" : pct >= 70 ? "warn" : "";
+      return `<div class="lim-row" title="${untilLabel(w.resets_at)}"><span class="lim-name">${esc(w.name)}</span>
+        <span class="lim-bar"><i class="${cls}" style="width:${pct}%"></i></span><span class="lim-pct ${cls}">${Math.round(pct)}%</span>
+        <span class="lim-reset">${untilLabel(w.resets_at)}</span></div>`;
+    }).join("") : `<div class="muted small">${esc(a.note || "данных пока нет")}</div>`;
+    return `<div class="lim-card ${stale ? "stale" : ""}"><div class="lim-head"><b>${esc(a.service)}</b>
+      <span>${esc([a.account, a.plan].filter(Boolean).join(" · "))}</span></div>${rows}
+      ${a.updated ? `<div class="lim-upd">${stale ? "по данным на " : "обновлено "}${dateTime(a.updated)}</div>` : ""}</div>`;
+  }).join("");
+  return `<section class="area limits"><div class="lim-grid">${cards}</div></section>`;
+}
+async function loadLimits() { try { S.limits = await api("/api/limits"); render(); } catch (e) { /* next tick */ } }
+
 /* ---------------- focus ---------------- */
 const FOCUS_KIND = { project: "проект", article: "статья", aeman: "aeman", own: "своя" };
 function splitTitle(text) {
@@ -954,8 +1002,8 @@ $("#overlay").addEventListener("click", e => { if (e.target.id === "overlay") cl
 document.addEventListener("keydown", e => { if (e.key === "Escape") closePhone(); if (e.key === "Escape" && S.detail && document.activeElement?.id !== "chatText") closeDetail(); });
 
 load().then(() => { const [id, view] = location.hash.slice(1).split("/"); if (id && S.projects.some(p => p.id === id)) openDetail(id, view); });
-setInterval(() => { if (!document.hidden) { load(); loadAeman(); loadArticles(); loadFocus(); } }, 60000);
-loadFocus();
+setInterval(() => { if (!document.hidden) { load(); loadAeman(); loadArticles(); loadFocus(); loadLimits(); } }, 60000);
+loadFocus(); loadLimits();
 loadAeman(); loadArticles();
 </script>
 </body>
