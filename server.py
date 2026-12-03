@@ -1260,8 +1260,16 @@ def words(text: str):
     return {w for w in re.findall(r"\w{4,}", (text or "").lower())}
 
 
+# Words that name a kind of work, not a project: sharing one of them says nothing about the topic.
+GENERIC_WORDS = {"сайт", "сайта", "сайты", "проект", "проекта", "проекты", "панель", "панели", "статья", "статьи",
+                 "статей", "курс", "курсы", "блог", "материалы", "переписка", "работа", "задачи", "план", "разбор",
+                 "обновление", "настройка", "новый", "новая", "система", "отдельно", "через", "project", "site",
+                 "website", "blog", "article", "articles", "with", "from"}
+
+
 def title_match(session_title, project_title) -> bool:
-    a, b = words(session_title), words(project_title)
+    a = words(session_title) - GENERIC_WORDS
+    b = words(project_title) - GENERIC_WORDS
     return bool(a and b) and len(a & b) / min(len(a), len(b)) >= 0.5
 
 
