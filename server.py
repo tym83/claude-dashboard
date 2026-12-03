@@ -1270,7 +1270,9 @@ GENERIC_WORDS = {"сайт", "сайта", "сайты", "проект", "про
 def title_match(session_title, project_title) -> bool:
     a = words(session_title) - GENERIC_WORDS
     b = words(project_title) - GENERIC_WORDS
-    return bool(a and b) and len(a & b) / min(len(a), len(b)) >= 0.5
+    # Most of the project's own words must be in the session title, not the other way round:
+    # "Cozystack AI/ML Platform" shares only "platform" with "Aenix Enterprise Platform".
+    return bool(a and b) and len(a & b) / len(b) >= 0.5
 
 
 def sh_quote(text: str) -> str:
