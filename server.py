@@ -24,6 +24,10 @@ from pathlib import Path
 import backlog
 import aeman
 import limits
+import mimetypes
+import urllib.parse
+
+import docs
 import chat
 import remote
 from summaries import Summarizer
@@ -652,6 +656,7 @@ class Dashboard:
         self.sessions = Sessions()
         self.summaries = Summarizer(DATA_DIR)
         self.runner = chat.Runner(HOME, DATA_DIR / "chat-logs")
+        self.docs = docs.Docs(DATA_DIR)
         self.projects = {}
         self.live = {}
         self.lock = threading.Lock()
@@ -1382,6 +1387,25 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/projects":
             return self.send(200, {"projects": DASH.cards(), "scanned_at": DASH.scanned_at,
                                    "stale_days": STALE_SECONDS // 86400, "remote": self.remote})
+        if path == "/static/docs.js":
+            return self.send(200, (STATIC_DIR / "docs.js").read_bytes(), "text/javascript; charset=utf-8")
+        if path == "/api/docs":
+            items = [DASH.docs.summary(DASH, d) for d in DASH.docs.all(DASH).values() if not d.get("hidden")]
+            items.sort(key=lambda d: -(d["mtime"] or 0))
+            return self.send(200, {"docs": items, "sites": docs.SITES, "stages": docs.STAGES,
+                                   "projects": [{"id": p["id"], "title": p["title"]} for p in DASH.cards() if not p["closed"]]})
+        m = re.fullmatch(r"/api/doc/(\w+)(/file)?", path)
+        if m:
+            if m.group(2):
+                q = self.query()
+                f = DASH.docs.file_path(DASH, m.group(1), q.get("lang", "ru"), urllib.parse.unquote(q.get("p", "")))
+                if not f:
+                    return self.send(404, {"error": "not found"})
+                return self.send(200, f.read_bytes(), mimetypes.guess_type(f.name)[0] or "application/octet-stream")
+            d = DASH.docs.get(DASH, m.group(1))
+            if not d:
+                return self.send(404, {"error": "not found"})
+            return self.send(200, DASH.docs.summary(DASH, d, with_text=self.query().get("text") != "0"))
         if path == "/api/limits":
             return self.send(200, limits.snapshot(HOME, DATA_DIR))
         if path == "/api/focus":
@@ -1469,6 +1493,48 @@ class Handler(BaseHTTPRequestHandler):
             hide = bool(body.get("hidden"))
             DASH.state.update(lambda d: d[field].__setitem__(key, now()) if hide else d[field].pop(key, None))
             return self.send(200, {"ok": True})
+        if path == "/api/docs/add":
+            if body.get("project") not in DASH.projects:
+                return self.send(400, {"error": "выберите проект"})
+            return self.send(200, DASH.docs.add(DASH, body["project"], str(body.get("path", "")), str(body.get("title", ""))))
+        m = re.fullmatch(r"/api/doc/(\w+)/(\w+)", path)
+        if m:
+            did, action = m.groups()
+            D = DASH.docs
+            d = D.get(DASH, did)
+            if not d:
+                return self.send(404, {"error": "статья не найдена"})
+            title = D.summary(DASH, d)["title"]
+            lang = body.get("lang") if body.get("lang") in ("ru", "en") else "ru"
+            if action == "save":
+                return self.send(200, D.write(DASH, did, lang, str(body.get("text", "")), body.get("base"), bool(body.get("force"))))
+            if action == "comment" and str(body.get("quote", "")).strip() and str(body.get("text", "")).strip():
+                D.comment(DASH, did, lang, str(body["quote"]), str(body.get("before", "")), str(body["text"]))
+            elif action == "comment_delete":
+                D.comment_delete(DASH, did, str(body.get("id", "")))
+            elif action == "resolve":
+                D.resolve(DASH, did, [str(i) for i in body.get("ids", [])], str(body.get("note", "")))
+            elif action == "published" and body.get("site") in docs.SITES:
+                url = str(body.get("url", "")).strip()
+                D.update(DASH, did, lambda x: x.setdefault("published", {}).__setitem__(body["site"], url) if url
+                         else x.setdefault("published", {}).pop(body["site"], None))
+            elif action == "stage" and (body.get("stage") in docs.STAGES or not body.get("stage")):
+                D.update(DASH, did, lambda x: x.__setitem__("stage", body.get("stage") or None))
+            elif action == "hide":
+                D.update(DASH, did, lambda x: x.__setitem__("hidden", True))
+            elif action == "send":
+                return self.send(200, D.send_comments(DASH, did, title))
+            elif action == "translate":
+                return self.send(200, D.send_translate(DASH, did, title, "ru" if body.get("to") == "ru" else "en", bool(body.get("retake"))))
+            elif action == "draft":
+                return self.send(200, D.send_draft(DASH, did, title, str(body.get("note", ""))))
+            elif action == "publish" and body.get("site") in docs.SITES:
+                return self.send(200, D.send_publish(DASH, did, title, body["site"], str(body.get("note", ""))))
+            elif action == "announce":
+                return self.send(200, D.send_announce(DASH, did, title, str(body.get("note", ""))))
+            else:
+                return self.send(400, {"error": "bad request"})
+            return self.send(200, D.summary(DASH, D.get(DASH, did)))
         if path == "/api/refresh":
             DASH.scan()
             threading.Thread(target=DASH.github.refresh, kwargs={"force": True}, daemon=True).start()

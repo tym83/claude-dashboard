@@ -235,7 +235,84 @@ h4.sec span { color: var(--ink-3); font-weight: 500; font-size: 12px; }
 .pages button { border: 0; background: transparent; color: var(--ink-2); padding: 6px 12px; border-radius: 9px; font-weight: 600; font-size: 14px; }
 .pages button.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
 .pages button span { color: var(--ink-3); font-weight: 500; margin-left: 2px; }
-body[data-page=aeman] .projects-only { display: none !important; }
+body[data-page=aeman] .projects-only, body[data-page=docs] .projects-only, body[data-page=docs] #q { display: none !important; }
+/* ---------- articles ---------- */
+[hidden] { display: none !important; }
+.btn:disabled { opacity: .45; cursor: default; filter: none; }
+#dkMenu .dk-menu { position: fixed; top: 128px; right: 24px; width: min(620px, calc(100vw - 48px)); max-height: calc(100vh - 150px); overflow: auto; z-index: 15; margin: 0; box-shadow: 0 10px 30px rgba(0,0,0,.18); }
+.dk-bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+.dk-stages button span { color: var(--ink-3); font-size: 11px; margin-left: 2px; }
+.dk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+.dk-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; cursor: pointer; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 5px; }
+.dk-card:hover { border-color: var(--ink-3); }
+.dk-top { display: flex; justify-content: space-between; align-items: center; }
+.dk-stage { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--chip); color: var(--ink-2); }
+.st-idea .dk-stage { background: var(--chip); }
+.st-draft .dk-stage { background: #e8eef8; color: #2d5a9e; }
+.st-review .dk-stage { background: #fbf1dc; color: var(--warn); }
+.st-agent .dk-stage { background: #f6e6dd; color: var(--accent); }
+.st-ready .dk-stage { background: var(--ok-bg); color: var(--ok); }
+.st-published .dk-stage { background: var(--ok); color: #fff; }
+.dk-title { font-weight: 600; font-size: 15px; line-height: 1.3; }
+.dk-sub { color: var(--ink-2); font-size: 12px; }
+.dk-proj { color: var(--ink-3); font-size: 12px; }
+.dk-icons { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; margin-top: 3px; }
+.dk-lang, .dk-site { font-size: 10px; font-weight: 700; border: 1px solid var(--line); color: var(--ink-3); border-radius: 6px; padding: 1px 5px; text-decoration: none; min-width: 20px; text-align: center; }
+.dk-lang.on { color: var(--ink); border-color: var(--ink-3); }
+.dk-site { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.dk-site-row .dk-site:not(.on) { background: transparent; color: var(--ink-3); border-color: var(--line); }
+.dk-nopub { font-size: 11px; color: var(--ink-3); }
+.dk-cmt { font-size: 11px; color: var(--accent); margin-left: auto; }
+.dk-head { position: sticky; top: 64px; z-index: 4; background: var(--bg); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 8px 0 10px; border-bottom: 1px solid var(--line); }
+.dk-htitle { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.dk-htitle b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dk-htitle span { color: var(--ink-3); font-size: 12px; }
+.dk-actions { display: flex; gap: 8px; }
+.dk-menu { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 10px 0; display: flex; flex-direction: column; gap: 8px; box-shadow: var(--shadow); }
+.dk-menu textarea, .dk-side textarea, .doc.empty textarea, .dk-cmtbox textarea { font: inherit; width: 100%; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: var(--surface); color: var(--ink); }
+.dk-site-row { display: grid; grid-template-columns: 30px 150px 1fr auto; gap: 8px; align-items: center; }
+.dk-site-row textarea { grid-column: 1 / -1; order: 9; }
+.dk-site-row > .muted { grid-column: 3 / span 2; margin-top: -4px; }
+.dk-job { margin: 10px 0 0; font-size: 13px; color: var(--ink-2); }
+.dk-job.run { color: var(--accent); font-weight: 600; }
+.dk-conflict { margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: var(--stale-bg); color: var(--stale); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.dk-body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 22px; margin-top: 14px; align-items: start; }
+.dk-side { position: sticky; top: 130px; display: flex; flex-direction: column; gap: 10px; max-height: calc(100vh - 150px); overflow: auto; }
+.btn.wide { width: 100%; }
+.dk-c { background: var(--surface); border: 1px solid var(--line); border-left: 3px solid #e9c46a; border-radius: 10px; padding: 8px 10px; font-size: 13px; cursor: pointer; }
+.dk-c.sent { border-left-color: var(--accent); }
+.dk-c.done { border-left-color: var(--ok); opacity: .7; }
+.dk-c .q { color: var(--ink-3); font-size: 12px; margin-bottom: 3px; }
+.dk-c .r { margin-top: 5px; color: var(--ok); font-size: 12px; }
+.dk-c .m { display: flex; justify-content: space-between; color: var(--ink-3); font-size: 11px; margin-top: 4px; }
+.doc { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px 28px; font: 14px/1.6 "SF Mono", Menlo, Consolas, monospace; color: var(--ink); min-height: 60vh; }
+.doc.empty { font-family: inherit; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.blk { margin: 0 0 1.6em; }
+.src { outline: none; white-space: pre-wrap; word-wrap: break-word; border-radius: 4px; padding: 1px 3px; margin: 0 -3px; }
+.src:focus { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+/* Raw Markdown as in Sublime: one size and weight, the markup only coloured. */
+.t-title .src, .t-h1 .src, .t-h2 .src, .t-h3 .src { color: #a1471f; }
+.t-quote .src { color: var(--ink-2); }
+.t-code .src, .t-table .src { color: #4b6b2f; white-space: pre; overflow-x: auto; }
+.t-img .src { color: var(--ink-3); }
+.pics img { display: block; max-width: 100%; max-height: 520px; margin-top: 6px; border-radius: 6px; border: 1px solid var(--line); }
+.src .mk { color: #b0763a; }
+.src .ic { color: #4b6b2f; }
+.src .em { color: #7a3e9d; }
+.src .lnk { color: #2d5a9e; }
+.src .url { color: var(--ink-3); }
+mark.cm { background: #fbe7a6; color: inherit; border-radius: 2px; }
+mark.cm.sent { background: #f8d6c4; }
+mark.cm.flash { outline: 2px solid var(--accent); }
+.dk-cmtbtn { position: absolute; z-index: 20; }
+.dk-cmtbox { position: absolute; z-index: 20; width: 360px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.15); display: flex; flex-direction: column; gap: 8px; }
+.dk-cmtbox .q { font-size: 12px; color: var(--ink-3); max-height: 80px; overflow: auto; }
+.dk-check { display: flex; gap: 8px; align-items: center; }
+@media (max-width: 900px) {
+  .dk-body { grid-template-columns: minmax(0, 1fr); } .dk-side { position: static; max-height: none; }
+  .doc { padding: 16px 14px; font-size: 14px; } .dk-head { top: 0; }
+  .dk-site-row { grid-template-columns: 30px 1fr; } .dk-site-row input, .dk-site-row textarea, .dk-site-row > .muted { grid-column: 1 / span 2; }
+}
 .x-btn { border: 0; background: transparent; color: var(--ink-3); font-size: 16px; line-height: 1; padding: 0 2px; cursor: pointer; opacity: .55; }
 .x-btn:hover { opacity: 1; color: var(--ink); }
 .task summary { grid-template-columns: 1fr auto auto; }
@@ -297,6 +374,7 @@ body.remote .local-only { display: none !important; }
   <div class="pages" id="pages">
     <button data-p="projects">Проекты</button>
     <button data-p="aeman">Задачи aeman <span id="aemanCount"></span></button>
+    <button data-p="docs">Статьи</button>
   </div>
   <div class="summary projects-only" id="summary"></div>
   <div class="controls">
@@ -329,6 +407,7 @@ body.remote .local-only { display: none !important; }
 <div class="modal" id="phone"><div class="modal-box" id="phoneBox"></div></div>
 <div class="toast" id="toast"></div>
 
+<script src="/static/docs.js"></script>
 <script>
 const AREAS = { code: "Код: дистрибутивы, продукты, инженерия", biz: "Бизнес, клиенты, медиа и обучение" };
 const S = { page: localStorage.getItem("page") || "projects", showHidden: { aeman: false, articles: false },
@@ -406,6 +485,7 @@ function render() {
   [...$("#pages").children].forEach(b => b.classList.toggle("on", b.dataset.p === S.page));
   $("#aemanCount").textContent = S.aeman ? S.aeman.tasks.filter(t => !t.hidden).length : "";
   if (S.page === "aeman") { $("#main").innerHTML = limitsBlock() + focusBlock() + aemanBlock(); return; }
+  if (S.page === "docs") { if (!Docs.active() && !$(".docs-list")) Docs.render(); return; }
   if (!S.blocks.length) S.blocks = ["code"];
   [...$("#blocks").children].forEach(b => b.classList.toggle("on", S.blocks.includes(b.dataset.b)));
   const blocks = [];
@@ -978,7 +1058,9 @@ $("#phone").addEventListener("click", e => { if (e.target.id === "phone") closeP
 
 $("#pages").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
-  S.page = b.dataset.p; localStorage.setItem("page", S.page); if (S.detail) closeDetail(); render(); window.scrollTo(0, 0);
+  if (S.page === "docs" && b.dataset.p !== "docs") Docs.leave();
+  S.page = b.dataset.p; localStorage.setItem("page", S.page); if (S.detail) closeDetail(); render();
+  window.scrollTo(0, 0);
 });
 $("#blocks").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
@@ -1002,6 +1084,7 @@ $("#refresh").addEventListener("click", async e => {
 $("#overlay").addEventListener("click", e => { if (e.target.id === "overlay") closeDetail(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closePhone(); if (e.key === "Escape" && S.detail && document.activeElement?.id !== "chatText") closeDetail(); });
 
+if (location.hash.startsWith("#doc/")) { S.page = "docs"; localStorage.setItem("page", "docs"); }
 load().then(() => { const [id, view] = location.hash.slice(1).split("/"); if (id && S.projects.some(p => p.id === id)) openDetail(id, view); });
 setInterval(() => { if (!document.hidden) { load(); loadAeman(); loadArticles(); loadFocus(); loadLimits(); } }, 60000);
 loadFocus(); loadLimits();

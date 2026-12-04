@@ -1,0 +1,467 @@
+"""Articles: one card per article with its Russian and English files, comments,
+publications and the work stage, plus tasks for the project's Claude session.
+
+The text lives in the project's own Markdown files; the panel only keeps the
+registry (which files make up an article, where it is published, comments) in
+~/.claude-dashboard/docs.json. Articles are found in the "Статьи" sections of
+the roadmaps; any other file can be added by path.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import threading
+import time
+import uuid
+from pathlib import Path
+
+HOME = Path.home()
+SITES = {
+    "habr": "Хабр", "medium": "Medium", "devto": "dev.to", "linkedin": "LinkedIn",
+    "aenix": "Блог aenix.io", "cozystack": "Блог cozystack.io", "other": "Другой ресурс",
+}
+STAGES = {
+    "idea": "Идея", "draft": "Черновик", "review": "Вычитка", "agent": "Правки у нейросети",
+    "ready": "Готова", "published": "Опубликована",
+}
+API = "http://127.0.0.1:7733"
+PATH_RE = re.compile(r"(~/(?:\{[^}\s]*\}|[^\s,;)«»\"'])+|(?<![\w/])[\w.{},-]+(?:/[\w.{},-]+)+/?|[\w.{},-]+\.md\b)")
+NOT_ARTICLES = {"README.MD", "README.RU.MD", "DESIGN.MD", "DESIGN.RU.MD", "CLAUDE.MD", "BACKLOG.MD", "AGENTS.MD", "SESSION_LOG.MD", "HANDOFF.MD", "CHANGELOG.MD"}
+
+
+def digest(text: str) -> str:
+    return hashlib.sha1(text.encode()).hexdigest()[:16]
+
+
+def is_russian(text: str) -> bool:
+    sample = text[:4000]
+    letters = [c for c in sample if c.isalpha()]
+    return bool(letters) and sum("а" <= c.lower() <= "я" or c in "ёЁ" for c in letters) / len(letters) > 0.3
+
+
+def title_of(text: str) -> str:
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith(("---", "<!--", "![", ">", "|")):
+            return re.sub(r"^#+\s*", "", line).strip("*_ ")[:200]
+    return ""
+
+
+def main_file(path: Path):
+    """The article file inside a directory, or the file itself."""
+    if path.is_file():
+        return path if path.suffix == ".md" and path.name.upper() not in NOT_ARTICLES else None
+    if not path.is_dir():
+        return None
+    for name in ("article.ru.md", "article.md", "index.ru.md", "index.md", "README.ru.md"):
+        if (path / name).is_file():
+            return path / name
+    mds = [p for p in path.glob("*.md") if p.name.upper() not in NOT_ARTICLES]
+    ru = [p for p in mds if p.name.endswith(".ru.md")]
+    pool = ru or mds
+    return max(pool, key=lambda p: p.stat().st_size) if pool else None
+
+
+def pair_paths(path: Path):
+    """(ru, en) paths for an article file; the missing one is where its translation should go."""
+    name = path.name
+    text = path.read_text(errors="replace") if path.exists() else ""
+    if name.endswith(".ru.md"):
+        base = name[:-6]
+        en = next((path.with_name(n) for n in (base + ".md", base + ".en.md") if path.with_name(n).exists()),
+                  path.with_name(base + ".md"))
+        return path, en
+    if name.endswith(".en.md"):
+        base = name[:-6]
+        ru = next((path.with_name(n) for n in (base + ".ru.md", base + ".md") if path.with_name(n).exists()),
+                  path.with_name(base + ".ru.md"))
+        return ru, path
+    base = name[:-3]
+    if is_russian(text):
+        return path, path.with_name(base + ".en.md")
+    return path.with_name(base + ".ru.md"), path
+
+
+def expand(raw: str):
+    """`a.{en,ru}.md` -> [a.ru.md, a.en.md]: Russian first, the card is named by it."""
+    m = re.search(r"\{([^}]+)\}", raw)
+    if not m:
+        return [raw]
+    opts = sorted(m.group(1).split(","), key=lambda o: o != "ru")
+    return [raw[:m.start()] + o + raw[m.end():] for o in opts]
+
+
+def find_path(text: str, home):
+    if re.search(r"(текста|черновика) (ещё |пока )?нет", text or ""):
+        return None
+    for m in PATH_RE.finditer(text or ""):
+        if re.search(r"материал\w*\s*[—:-]?\s*$", text[:m.start()]):
+            continue  # source material for a future article, not the article itself
+        for raw in expand(m.group(1).rstrip(".,:;")):
+            if raw.startswith("~"):
+                cands = [Path(os.path.expanduser(raw))]
+            else:
+                cands = ([Path(home) / raw] + [sub / raw for sub in Path(home).iterdir() if sub.is_dir()]
+                         if home and Path(home).is_dir() else []) + [HOME / "projects" / raw]
+            for c in cands:
+                f = main_file(c)
+                if f:
+                    return f
+    return None
+
+
+class Docs:
+    def __init__(self, data_dir: Path):
+        self.path = data_dir / "docs.json"
+        self.task_dir = data_dir / "docs" / "tasks"
+        self.backup_dir = data_dir / "docs" / "backup"
+        self.lock = threading.RLock()
+        try:
+            self.data = json.loads(self.path.read_text())
+        except (OSError, ValueError):
+            self.data = {}
+
+    def save(self):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1))
+        os.replace(tmp, self.path)
+
+    # ---------- registry ----------
+
+    def discover(self, dash):
+        """Articles named in the roadmaps that are not registered yet."""
+        known = {d.get("ru") for d in self.data.values()} | {d.get("en") for d in self.data.values()}
+        known_items = {d.get("item") for d in self.data.values()}
+        out = {}
+        for a in dash.articles():
+            proj = dash.projects.get(a["project"])
+            f = find_path(a["text"], proj.get("home") if proj else None)
+            ru = en = None
+            if f:
+                r, e = pair_paths(f)
+                ru, en = str(r), str(e)
+                if ru in known or en in known:
+                    continue
+            key = f"{a['project']}:{a['item']}"
+            if key in known_items:
+                continue
+            did = digest(ru or key)
+            m = re.search(r"«([^»]+)»", a["text"])
+            out[did] = {"id": did, "project": a["project"], "item": key, "ru": ru, "en": en,
+                        "title": (m.group(1) if m else a["text"].split(" — ")[0])[:200], "note": a["text"],
+                        "status_hint": a["status"], "published": {}, "comments": [], "discovered": True}
+        return out
+
+    def all(self, dash):
+        with self.lock:
+            items = {k: dict(v) for k, v in self.data.items()}
+        for k, v in self.discover(dash).items():
+            items.setdefault(k, v)
+        return items
+
+    def get(self, dash, did, register=False):
+        with self.lock:
+            if did in self.data:
+                return self.data[did]
+        d = self.discover(dash).get(did)
+        if d and register:
+            d = dict(d, discovered=False, added=time.time())
+            with self.lock:
+                self.data[did] = d
+                self.save()
+        return d
+
+    def add(self, dash, project, path, title="", item=None):
+        f = main_file(Path(os.path.expanduser(path.strip())))
+        if not f:
+            return {"ok": False, "error": "файл статьи не найден"}
+        ru, en = pair_paths(f)
+        did = digest(str(ru))
+        with self.lock:
+            if did not in self.data:
+                self.data[did] = {"id": did, "project": project, "ru": str(ru), "en": str(en), "title": title,
+                                  "item": item, "published": {}, "comments": [], "added": time.time()}
+                self.save()
+        return {"ok": True, "id": did}
+
+    def update(self, dash, did, fn):
+        d = self.get(dash, did, register=True)
+        if not d:
+            return None
+        with self.lock:
+            fn(self.data[did])
+            self.save()
+            return self.data[did]
+
+    # ---------- files ----------
+
+    @staticmethod
+    def read(path):
+        if not path:
+            return None
+        p = Path(path)
+        if not p.is_file():
+            return None
+        text = p.read_text(errors="replace")
+        return {"text": text, "hash": digest(text), "mtime": p.stat().st_mtime}
+
+    def write(self, dash, did, lang, text, base, force=False):
+        d = self.get(dash, did, register=True)
+        if not d or not d.get(lang):
+            return {"ok": False, "error": "у статьи нет файла для этого языка"}
+        p = Path(d[lang])
+        cur = self.read(p)
+        if cur and cur["hash"] != base and not force:
+            return {"ok": False, "conflict": True, "error": "файл изменился на диске", "hash": cur["hash"]}
+        if cur:
+            bdir = self.backup_dir / did
+            bdir.mkdir(parents=True, exist_ok=True)
+            last = max((b.stat().st_mtime for b in bdir.glob(f"{lang}-*.md")), default=0)
+            if time.time() - last > 600:
+                shutil.copy2(p, bdir / f"{lang}-{int(time.time())}.md")
+                for old in sorted(bdir.glob(f"{lang}-*.md"))[:-30]:
+                    old.unlink()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".dash-tmp")
+        tmp.write_text(text)
+        os.replace(tmp, p)
+        with self.lock:
+            self.data[did]["edited"] = time.time()
+            self.save()
+        return {"ok": True, "hash": digest(text)}
+
+    def file_path(self, dash, did, lang, rel):
+        """An image or other file next to the article, never outside its project."""
+        d = self.get(dash, did)
+        if not d or not d.get(lang):
+            return None
+        base = Path(d[lang]).parent
+        p = (base / rel).resolve()
+        proj = dash.projects.get(d["project"])
+        roots = [base.resolve()] + ([Path(proj["home"]).resolve()] if proj and proj.get("home") else [])
+        return p if p.is_file() and any(str(p).startswith(str(r) + os.sep) for r in roots) else None
+
+    # ---------- state ----------
+
+    def job_running(self, dash, d):
+        job = d.get("job")
+        if not job:
+            return False
+        sid = job.get("sid")
+        if dash.runner.busy(sid):
+            return True
+        live = dash.live.get(sid) if sid else None
+        if live and live.get("status") == "busy":
+            return True
+        return time.time() - job.get("at", 0) < 20  # the terminal has not picked the message up yet
+
+    def settle(self, dash, d):
+        """Close a finished job: comments it carried count as worked through."""
+        if d.get("job") and not d.get("discovered") and not self.job_running(dash, d):
+            with self.lock:
+                cur = self.data.get(d["id"])
+                if cur and cur.get("job"):
+                    ids = set(cur["job"].get("comments", []))
+                    for c in cur.get("comments", []):
+                        if c["id"] in ids and c["status"] == "sent":
+                            c["status"] = "done"
+                    cur["last_job"] = dict(cur["job"], done_at=time.time())
+                    cur["job"] = None
+                    self.save()
+                    d.update(cur)
+
+    def stage(self, dash, d):
+        if self.job_running(dash, d):
+            return "agent"
+        if d.get("published"):
+            return "published"
+        if d.get("stage"):
+            return d["stage"]
+        ru, en = d.get("ru"), d.get("en")
+        if not (ru and Path(ru).is_file()) and not (en and Path(en).is_file()):
+            return "ready" if d.get("status_hint") == "ready" else "idea"
+        if d.get("status_hint") == "ready":
+            return "ready"
+        if d.get("comments") or d.get("edited"):
+            return "review"
+        return "draft"
+
+    def summary(self, dash, d, with_text=False):
+        self.settle(dash, d)
+        proj = dash.projects.get(d["project"])
+        out = {k: d.get(k) for k in ("id", "project", "published", "note", "job", "last_job", "retake_en", "discovered")}
+        out["project_title"] = proj["title"] if proj else d["project"]
+        out["stage"] = self.stage(dash, d)
+        out["comments"] = d.get("comments", [])
+        for lang in ("ru", "en"):
+            f = self.read(d.get(lang))
+            info = {"path": d.get(lang), "exists": bool(f)}
+            if f:
+                info.update(hash=f["hash"], mtime=f["mtime"])
+                if with_text:
+                    info["text"] = f["text"]
+                info["title"] = title_of(f["text"])
+            out[lang] = info
+        out["title"] = out["ru"].get("title") or d.get("title") or out["en"].get("title") or "Без названия"
+        out["mtime"] = max(out["ru"].get("mtime") or 0, out["en"].get("mtime") or 0) or d.get("added") or 0
+        return out
+
+    # ---------- comments ----------
+
+    def comment(self, dash, did, lang, quote, before, text):
+        c = {"id": uuid.uuid4().hex[:8], "lang": lang, "quote": quote[:2000], "before": before[-80:],
+             "text": text.strip()[:4000], "status": "open", "at": time.time()}
+        return self.update(dash, did, lambda d: d.setdefault("comments", []).append(c))
+
+    def comment_delete(self, dash, did, cid):
+        return self.update(dash, did, lambda d: d.__setitem__("comments", [c for c in d.get("comments", []) if c["id"] != cid]))
+
+    def resolve(self, dash, did, ids, note):
+        def fn(d):
+            for c in d.get("comments", []):
+                if not ids or c["id"] in ids:
+                    if c["status"] in ("open", "sent"):
+                        c["status"] = "done"
+                    if note:
+                        c["reply"] = note[:2000]
+        return self.update(dash, did, fn)
+
+    # ---------- tasks for the project's Claude ----------
+
+    def header(self, d, title):
+        lines = [f"# Задание из редактора статей панели проектов", "",
+                 f"Статья: «{title}». Проект: {d['project']}.",
+                 f"Русская версия: {d.get('ru') or 'нет'}" + ("" if d.get("ru") and Path(d["ru"]).is_file() else " (файла пока нет)"),
+                 f"Английская версия: {d.get('en') or 'нет'}" + ("" if d.get("en") and Path(d["en"]).is_file() else " (файла пока нет)"),
+                 "",
+                 "Владелец правит текст прямо в панели, поэтому работай с текущей версией файла на диске и не откатывай его правки. "
+                 "Тексты пиши по правилам «Тексты для людей» из ~/.claude/CLAUDE.md.", ""]
+        return lines
+
+    def footer(self, did, extra=""):
+        return ["", "Когда закончишь, коротко ответь, что сделано." + extra,
+                f"Панель API: {API}, каждый POST-запрос — с заголовком `X-Dashboard: 1`."]
+
+    def send_task(self, dash, did, kind, lines, comment_ids=()):
+        d = self.get(dash, did, register=True)
+        if not d:
+            return {"ok": False, "error": "статья не найдена"}
+        if self.job_running(dash, d):
+            return {"ok": False, "error": "нейросеть ещё работает над прошлым заданием по этой статье"}
+        self.task_dir.mkdir(parents=True, exist_ok=True)
+        path = self.task_dir / f"{did}-{kind}-{int(time.time())}.md"
+        path.write_text("\n".join(lines) + "\n")
+        card = dash.build(d["project"], full=True)
+        live = [s for s in card["live_sessions"] if s.get("tty")]
+        sid = (sorted(live, key=lambda s: s.get("status") == "busy")[0]["id"] if live else card.get("chat_session"))
+        msg = f"Задание из редактора статей панели: прочитай файл {path} и выполни его."
+        res = dash.chat_send(d["project"], sid, msg)
+        if not res.get("ok"):
+            return res
+        job = {"kind": kind, "sid": res["session"], "via": res.get("via"), "at": time.time(), "task": str(path),
+               "comments": list(comment_ids)}
+
+        def fn(x):
+            x["job"] = job
+            for c in x.get("comments", []):
+                if c["id"] in comment_ids:
+                    c["status"] = "sent"
+        self.update(dash, did, fn)
+        return {"ok": True, "via": res.get("via"), "session": res["session"]}
+
+    def send_comments(self, dash, did, title):
+        d = self.get(dash, did, register=True)
+        open_c = [c for c in d.get("comments", []) if c["status"] == "open"]
+        if not open_c:
+            return {"ok": False, "error": "новых комментариев нет"}
+        lines = self.header(d, title)
+        lines += ["Владелец оставил комментарии к фрагментам текста. Внеси правки по каждому прямо в файл. "
+                  "Если правка касается смысла, поправь и вторую языковую версию, если она есть.", ""]
+        for n, c in enumerate(open_c, 1):
+            lang = "русская" if c["lang"] == "ru" else "английская"
+            lines += [f"{n}. [{c['id']}, {lang} версия] Фрагмент: «{c['quote']}»", f"   Комментарий: {c['text']}", ""]
+        lines += self.footer(did, f" Если по какому-то комментарию нужно что-то сказать владельцу, запиши ответ в панель: "
+                             f"`curl -s -X POST {API}/api/doc/{did}/resolve -H 'X-Dashboard: 1' -d '{{\"ids\":[\"<id>\"],\"note\":\"…\"}}'`.")
+        return self.send_task(dash, did, "comments", lines, [c["id"] for c in open_c])
+
+    def send_translate(self, dash, did, title, to, retake):
+        d = self.get(dash, did, register=True)
+        src, dst = ("ru", "en") if to == "en" else ("en", "ru")
+        if not d.get(src) or not Path(d[src]).is_file():
+            return {"ok": False, "error": "нечего переводить: исходного файла нет"}
+        self.update(dash, did, lambda x: x.__setitem__("retake_en" if to == "en" else "retake_ru", bool(retake)))
+        target = d[dst]
+        lang = "английский" if to == "en" else "русский"
+        lines = self.header(d, title)
+        lines += [f"Переведи статью на {lang} и сохрани перевод в {target}.",
+                  "Перевод должен читаться как текст, написанный на этом языке: без подстрочника и калек, "
+                  "с той же структурой разделов и теми же ссылками." +
+                  (" Английский текст — по правилам английских текстов владельца." if to == "en" else ""), ""]
+        if retake:
+            img = Path(target).parent / ("img-en" if to == "en" else "img-ru")
+            lines += [f"Картинки нужно переснять для этой версии: скриншоты и GIF с интерфейсом и текстом на языке перевода. "
+                      f"Снимай на стенде по правилам из ~/.claude/CLAUDE.md, сохраняй в {img} с теми же номерами имён "
+                      f"и ссылайся на них из перевода. То, что переснять нельзя, оставь из исходной версии."]
+        else:
+            lines += ["Картинки оставь те же, что в исходной версии."]
+        lines += self.footer(did)
+        return self.send_task(dash, did, "translate-" + to, lines)
+
+    def send_draft(self, dash, did, title, wishes):
+        d = self.get(dash, did, register=True)
+        proj = dash.projects.get(d["project"])
+        target = d.get("ru")
+        if not target:
+            slug = re.sub(r"[^a-z0-9]+", "-", digest(title)).strip("-")
+            home = Path(proj["home"]) if proj and proj.get("home") else HOME / "projects" / d["project"]
+            target = str(home / "articles" / f"{slug}" / "article.ru.md")
+            self.update(dash, did, lambda x: (x.__setitem__("ru", target), x.__setitem__("en", target.replace(".ru.md", ".md"))))
+        lines = self.header(self.get(dash, did), title)
+        lines += [f"Напиши черновик статьи и сохрани его в {target} (картинки — в папку img/ рядом, реальные скриншоты и GIF со стенда).",
+                  f"Что о статье сказано в роадмапе: {d.get('note') or title}"]
+        if wishes.strip():
+            lines += ["", f"Пожелания владельца: {wishes.strip()}"]
+        lines += self.footer(did)
+        return self.send_task(dash, did, "draft", lines)
+
+    def send_publish(self, dash, did, title, site, note):
+        d = self.get(dash, did, register=True)
+        lines = self.header(d, title)
+        record = (f"После публикации запиши ссылку в панель: `curl -s -X POST {API}/api/doc/{did}/published "
+                  f"-H 'X-Dashboard: 1' -d '{{\"site\":\"{site}\",\"url\":\"<ссылка>\"}}'` и отметь публикацию "
+                  f"в разделе «Статьи» роадмапа проекта.")
+        approved = "Владелец нажал кнопку публикации в панели: это его одобрение текста, публикуй без дополнительного согласования. "
+        texts = {
+            "habr": [approved + "Опубликуй русскую версию на Хабре в аккаунте владельца через Claude in Chrome.",
+                     "Разметка Хабра: первая строка — заголовок без #, разделы #, подразделы ##, без ###. "
+                     "Картинки PNG, JPG или GIF, файл не больше 5 МБ. Сначала сделай выгрузку в ~/Downloads/<короткое-имя>-habr/ "
+                     "(article.md и img/ с именами 01…NN в порядке появления в тексте), потом публикуй. "
+                     "Хабы и теги подбери по теме; если статья про Cozystack или Ænix, публикуй в блоге компании Ænix."],
+            "medium": [approved + "Опубликуй английскую версию на Medium в аккаунте владельца через Claude in Chrome, с картинками."],
+            "devto": [approved + "Опубликуй английскую версию на dev.to в аккаунте владельца через Claude in Chrome "
+                      "(если в окружении есть DEVTO_API_KEY — через API), с картинками, обложкой и тегами по теме."],
+            "linkedin": [approved + "Опубликуй английскую версию как статью LinkedIn (не пост) в аккаунте владельца "
+                         "через Claude in Chrome, с картинками."],
+            "aenix": [approved + "Опубликуй статью в блоге aenix.io по правилам ~/projects/aenix-site/aenix.io/CLAUDE.md: "
+                      "EN и DE, автор Тимур, PR в aenix-io/aenix.io, мерж после зелёного CI."],
+            "cozystack": ["Подготовь статью для блога cozystack.io по правилам раздела «Блог cozystack.io» в ~/.claude/CLAUDE.md "
+                          "(английская версия, ветка blog/<slug>, page bundle с картинками). Это чужой репозиторий: "
+                          "покажи владельцу текст PR в ответе и создай PR только после его одобрения."],
+            "other": [approved + "Опубликуй статью так, как просит владелец:", note.strip() or "(владелец не написал куда)"],
+        }
+        lines += texts[site] + ([""] + [f"Дополнительно от владельца: {note.strip()}"] if note.strip() and site != "other" else [])
+        lines += ["", record] + self.footer(did)
+        return self.send_task(dash, did, "publish-" + site, lines)
+
+    def send_announce(self, dash, did, title, note):
+        d = self.get(dash, did, register=True)
+        links = "; ".join(f"{SITES.get(k, k)}: {v}" for k, v in (d.get("published") or {}).items()) or "ссылок пока нет"
+        lines = self.header(d, title)
+        lines += ["Подготовь анонс статьи для соцсетей: пост для Telegram по правилам площадки из ~/.claude/CLAUDE.md "
+                  "(файл ~/Downloads/post-N-<короткое-имя>.txt), пост для LinkedIn на английском и короткий пост для X.",
+                  f"Ссылки на публикации: {links}."]
+        if note.strip():
+            lines += [f"Пожелания владельца к анонсу: {note.strip()}"]
+        lines += ["Анонсы только подготовь и покажи в ответе, сам не публикуй."] + self.footer(did)
+        return self.send_task(dash, did, "announce", lines)
