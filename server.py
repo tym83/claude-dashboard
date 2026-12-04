@@ -1496,7 +1496,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/docs/add":
             if body.get("project") not in DASH.projects:
                 return self.send(400, {"error": "выберите проект"})
-            return self.send(200, DASH.docs.add(DASH, body["project"], str(body.get("path", "")), str(body.get("title", ""))))
+            return self.send(200, DASH.docs.add(DASH, body["project"], str(body.get("path", "")), str(body.get("title", "")),
+                                                body.get("item") or None))
         m = re.fullmatch(r"/api/doc/(\w+)/(\w+)", path)
         if m:
             did, action = m.groups()
