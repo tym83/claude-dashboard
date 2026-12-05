@@ -23,6 +23,11 @@ from pathlib import Path
 
 import backlog
 import aeman
+import limits
+import mimetypes
+import urllib.parse
+
+import docs
 import chat
 import remote
 from summaries import Summarizer
@@ -77,6 +82,15 @@ def load_json(path: Path, default):
         return json.loads(path.read_text())
     except (OSError, ValueError):
         return default
+
+
+def load_session_file(path: Path) -> dict:
+    """~/.claude/sessions/<pid>.json. Claude Code sometimes leaves stray bytes after the object
+    (a shorter rewrite over a longer file), so only the first JSON value is read."""
+    try:
+        return json.JSONDecoder().raw_decode(path.read_text())[0]
+    except (OSError, ValueError):
+        return {}
 
 
 def save_json(path: Path, data) -> None:
@@ -494,7 +508,7 @@ class Sessions:
     def running():
         live = {}
         for path in SESSIONS_DIR.glob("*.json"):
-            info = load_json(path, {})
+            info = load_session_file(path)
             pid, sid = info.get("pid"), info.get("sessionId")
             if not pid or not sid:
                 continue
@@ -508,6 +522,21 @@ class Sessions:
             live[sid] = {"pid": pid, "tty": "/dev/" + tty, "status": info.get("status"),
                          "name": info.get("name"), "updated": (info.get("updatedAt") or 0) / 1000}
         return live
+
+
+def headless_sessions():
+    """Claude sessions running without a terminal (claude -p --resume/--session-id): session id -> pid."""
+    found = {}
+    for line in run(["ps", "-axo", "pid=,tty=,command="]).splitlines():
+        parts = line.split(None, 2)
+        if len(parts) < 3 or parts[1] != "??":
+            continue
+        if not re.match(r"(\S*/)?claude(\s|$)", parts[2]):
+            continue
+        m = re.search(r"--(?:resume|session-id)[ =]([0-9a-f-]{36})", parts[2])
+        if m:
+            found[m.group(1)] = int(parts[0])
+    return found
 
 
 # ---------------------------------------------------------------- terminal
@@ -556,6 +585,14 @@ return "missing"''')
     return out.strip() == "ok"
 
 
+def claude_in_front(tty: str) -> bool:
+    """True when the foreground process of this terminal is Claude Code. Without the check a tab
+    whose Claude has exited would take the text as a shell command."""
+    out = run(["ps", "-t", tty.replace("/dev/", ""), "-o", "stat=,comm="])
+    return any("+" in parts[0] and parts[-1].rsplit("/", 1)[-1] == "claude"
+               for parts in (line.split() for line in out.splitlines()) if len(parts) >= 2)
+
+
 def type_into_tty(tty: str, text: str) -> bool:
     """Type a line into the Terminal tab that owns this tty and submit it.
 
@@ -564,6 +601,8 @@ def type_into_tty(tty: str, text: str) -> bool:
     draft. A lone carriage return sent a moment later reads as a real Enter key.
     On an already submitted (empty) prompt it does nothing.
     """
+    if not claude_in_front(tty):
+        return False
     line = " ".join(text.split())
     out = applescript(f'''tell application "Terminal"
 repeat with w in windows
@@ -581,19 +620,50 @@ return "missing"''')
     return out.strip() == "ok"
 
 
-def launch_session(command: str) -> bool:
-    out = applescript(f'''tell application "Terminal"
+def launch_session(command: str) -> str:
+    """Run a command in a new Terminal tab; fall back to a new window, never to an existing tab.
+
+    Terminal's AppleScript cannot create tabs, so a new tab means pressing ⌘T. If another
+    app is frontmost at that moment the keystroke lands there, and typing into "the selected
+    tab" would hit a tab that already runs Claude. So the new tab is accepted only when its
+    tty did not exist before and nothing runs in it; otherwise the command gets a new window.
+    """
+    out = applescript(f'''set cmd to {as_string(command)}
+tell application "Terminal"
 activate
 if (count of windows) is 0 then
-do script {as_string(command)}
-return "ok"
+do script cmd
+return "window"
+end if
+set prevTTYs to {{}}
+repeat with w in windows
+repeat with t in tabs of w
+set end of prevTTYs to (tty of t)
+end repeat
+end repeat
+end tell
+tell application "System Events"
+repeat 20 times
+if frontmost of process "Terminal" then exit repeat
+delay 0.1
+end repeat
+if frontmost of process "Terminal" then
+tell process "Terminal" to keystroke "t" using command down
 end if
 end tell
-tell application "System Events" to tell process "Terminal" to keystroke "t" using command down
-delay 0.4
-tell application "Terminal" to do script {as_string(command)} in selected tab of front window
-return "ok"''')
-    return out.strip() == "ok"
+delay 0.6
+tell application "Terminal"
+try
+set t to selected tab of front window
+if (prevTTYs does not contain (tty of t)) and (busy of t is false) then
+do script cmd in t
+return "tab"
+end if
+end try
+do script cmd
+return "window"
+end tell''')
+    return out.strip()
 
 
 # ---------------------------------------------------------------- model
@@ -605,6 +675,7 @@ class Dashboard:
         self.sessions = Sessions()
         self.summaries = Summarizer(DATA_DIR)
         self.runner = chat.Runner(HOME, DATA_DIR / "chat-logs")
+        self.docs = docs.Docs(DATA_DIR)
         self.projects = {}
         self.live = {}
         self.lock = threading.Lock()
@@ -1033,6 +1104,34 @@ class Dashboard:
             target = live[0]
             if focus_tty(target["tty"]):
                 return {"ok": True, "action": "focused", "tty": target["tty"], "title": target.get("tab_title")}
+        # One project, one thread: if Claude is answering in the background right now, a second
+        # session would work on the same files in parallel and neither would know about the other.
+        own = card["chat_session"]
+        candidates = [s for s in card["session_list"] if s.get("primary") or s["id"] in launched]
+        if own and not any(s["id"] == own for s in candidates):
+            candidates.append({"id": own, "title": "Чат с панели", "mtime": 0})
+        headless = headless_sessions()
+        for s in candidates:
+            if s["id"] in headless or self.runner.busy(s["id"]):
+                return {"ok": False, "busy": True,
+                        "error": f"по проекту сейчас работает фоновая сессия «{(s.get('title') or 'Чат с панели')[:60]}». "
+                                 "Дождитесь, пока она закончит, иначе в проекте пойдут две параллельные работы; "
+                                 "потом кнопка откроет эту же сессию в терминале"}
+        # Otherwise continue the project's latest session instead of starting a parallel one.
+        def mtime(s):
+            if s.get("mtime"):
+                return s["mtime"]
+            path = chat.find_transcript(CLAUDE_DIR, s["id"])
+            return path.stat().st_mtime if path else 0
+        candidates = [s for s in candidates if chat.find_transcript(CLAUDE_DIR, s["id"])]
+        if candidates:
+            target = max(candidates, key=mtime)
+            command = f"cd {sh_quote(str(HOME))} && claude --resume {target['id']}"
+            where = launch_session(command)
+            if where not in ("tab", "window"):
+                return {"ok": False, "error": "Terminal не ответил (проверьте разрешение Automation)"}
+            return {"ok": True, "action": "resumed", "where": where, "session": target["id"],
+                    "title": target.get("title")}
         session_id = str(uuid.uuid4())
         prompt = (
             f"Проект «{card['title']}». Собери всю информацию по нему: memory-файл {card['file']}"
@@ -1043,10 +1142,11 @@ class Dashboard:
         )
         command = (f"cd {sh_quote(str(HOME))} && claude --session-id {session_id} "
                    f"-n {sh_quote(card['title'][:60])} {sh_quote(prompt)}")
-        if not launch_session(command):
+        where = launch_session(command)
+        if where not in ("tab", "window"):
             return {"ok": False, "error": "Terminal не ответил (проверьте разрешение Automation)"}
         self.state.update(lambda d: d["launched"].setdefault(pid, []).append(session_id))
-        return {"ok": True, "action": "launched", "session": session_id}
+        return {"ok": True, "action": "launched", "where": where, "session": session_id}
 
     def backlog_of(self, pid):
         proj = self.projects.get(pid)
@@ -1150,10 +1250,16 @@ class Dashboard:
             return {"ok": False, "error": "пустое сообщение"}
         with self.lock:
             live = self.live.get(sid) if sid else None
+        if sid and not live:
+            # The scan is up to 90 s old: a session opened since then must not get a second,
+            # background copy of itself.
+            live = Sessions.running().get(sid)
+        if sid and not live and sid in headless_sessions():
+            return {"ok": False, "error": "эта сессия сейчас работает в фоне; дождитесь, пока она закончит"}
         if live:
             ok = type_into_tty(live["tty"], text)
             return {"ok": ok, "session": sid, "via": "terminal",
-                    **({} if ok else {"error": "вкладка терминала не найдена"})}
+                    **({} if ok else {"error": "во вкладке этой сессии Claude уже не работает или вкладка закрыта"})}
         card = self.build(pid, full=True)
         new = not sid or not chat.find_transcript(CLAUDE_DIR, sid)
         if not sid:
@@ -1184,9 +1290,19 @@ def words(text: str):
     return {w for w in re.findall(r"\w{4,}", (text or "").lower())}
 
 
+# Words that name a kind of work, not a project: sharing one of them says nothing about the topic.
+GENERIC_WORDS = {"сайт", "сайта", "сайты", "проект", "проекта", "проекты", "панель", "панели", "статья", "статьи",
+                 "статей", "курс", "курсы", "блог", "материалы", "переписка", "работа", "задачи", "план", "разбор",
+                 "обновление", "настройка", "новый", "новая", "система", "отдельно", "через", "project", "site",
+                 "website", "blog", "article", "articles", "with", "from"}
+
+
 def title_match(session_title, project_title) -> bool:
-    a, b = words(session_title), words(project_title)
-    return bool(a and b) and len(a & b) / min(len(a), len(b)) >= 0.5
+    a = words(session_title) - GENERIC_WORDS
+    b = words(project_title) - GENERIC_WORDS
+    # Most of the project's own words must be in the session title, not the other way round:
+    # "Cozystack AI/ML Platform" shares only "platform" with "Aenix Enterprise Platform".
+    return bool(a and b) and len(a & b) / len(b) >= 0.5
 
 
 def sh_quote(text: str) -> str:
@@ -1296,6 +1412,27 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/projects":
             return self.send(200, {"projects": DASH.cards(), "scanned_at": DASH.scanned_at,
                                    "stale_days": STALE_SECONDS // 86400, "remote": self.remote})
+        if path == "/static/docs.js":
+            return self.send(200, (STATIC_DIR / "docs.js").read_bytes(), "text/javascript; charset=utf-8")
+        if path == "/api/docs":
+            items = [DASH.docs.summary(DASH, d) for d in DASH.docs.all(DASH).values() if not d.get("hidden")]
+            items.sort(key=lambda d: -(d["mtime"] or 0))
+            return self.send(200, {"docs": items, "sites": docs.SITES, "stages": docs.STAGES,
+                                   "projects": [{"id": p["id"], "title": p["title"]} for p in DASH.cards() if not p["closed"]]})
+        m = re.fullmatch(r"/api/doc/(\w+)(/file)?", path)
+        if m:
+            if m.group(2):
+                q = self.query()
+                f = DASH.docs.file_path(DASH, m.group(1), q.get("lang", "ru"), urllib.parse.unquote(q.get("p", "")))
+                if not f:
+                    return self.send(404, {"error": "not found"})
+                return self.send(200, f.read_bytes(), mimetypes.guess_type(f.name)[0] or "application/octet-stream")
+            d = DASH.docs.get(DASH, m.group(1))
+            if not d:
+                return self.send(404, {"error": "not found"})
+            return self.send(200, DASH.docs.summary(DASH, d, with_text=self.query().get("text") != "0"))
+        if path == "/api/limits":
+            return self.send(200, limits.snapshot(HOME, DATA_DIR))
         if path == "/api/focus":
             return self.send(200, {"focus": DASH.focus()})
         if path == "/api/articles":
@@ -1381,6 +1518,53 @@ class Handler(BaseHTTPRequestHandler):
             hide = bool(body.get("hidden"))
             DASH.state.update(lambda d: d[field].__setitem__(key, now()) if hide else d[field].pop(key, None))
             return self.send(200, {"ok": True})
+        if path == "/api/docs/add":
+            if body.get("project") not in DASH.projects:
+                return self.send(400, {"error": "выберите проект"})
+            return self.send(200, DASH.docs.add(DASH, body["project"], str(body.get("path", "")), str(body.get("title", "")),
+                                                body.get("item") or None))
+        m = re.fullmatch(r"/api/doc/(\w+)/(\w+)", path)
+        if m:
+            did, action = m.groups()
+            D = DASH.docs
+            d = D.get(DASH, did)
+            if not d:
+                return self.send(404, {"error": "статья не найдена"})
+            title = D.summary(DASH, d)["title"]
+            lang = body.get("lang") if body.get("lang") in ("ru", "en") else "ru"
+            if action == "save":
+                return self.send(200, D.write(DASH, did, lang, str(body.get("text", "")), body.get("base"), bool(body.get("force"))))
+            if action == "comment" and str(body.get("quote", "")).strip() and str(body.get("text", "")).strip():
+                D.comment(DASH, did, lang, str(body["quote"]), str(body.get("before", "")), str(body["text"]))
+            elif action == "comment_delete":
+                D.comment_delete(DASH, did, str(body.get("id", "")))
+            elif action == "resolve":
+                D.resolve(DASH, did, [str(i) for i in body.get("ids", [])], str(body.get("note", "")))
+            elif action == "published" and body.get("site") in docs.SITES:
+                url = str(body.get("url", "")).strip()
+                D.update(DASH, did, lambda x: x.setdefault("published", {}).__setitem__(body["site"], url) if url
+                         else x.setdefault("published", {}).pop(body["site"], None))
+            elif action == "stage" and (body.get("stage") in docs.STAGES or not body.get("stage")):
+                D.update(DASH, did, lambda x: x.__setitem__("stage", body.get("stage") or None))
+            elif action == "canonical" and (body.get("site") in docs.SITES or not body.get("site")):
+                D.update(DASH, did, lambda x: x.__setitem__("canonical", body.get("site") or None))
+            elif action == "hide":
+                D.update(DASH, did, lambda x: x.__setitem__("hidden", True))
+            elif action == "send":
+                return self.send(200, D.send_comments(DASH, did, title))
+            elif action == "translate":
+                return self.send(200, D.send_translate(DASH, did, title, "ru" if body.get("to") == "ru" else "en", bool(body.get("retake"))))
+            elif action == "draft":
+                return self.send(200, D.send_draft(DASH, did, title, str(body.get("note", ""))))
+            elif action == "publish":
+                sites = [x for x in (body.get("sites") or [body.get("site")]) if x in docs.SITES]
+                canonical = body.get("canonical") if body.get("canonical") in docs.SITES else None
+                return self.send(200, D.send_publish(DASH, did, title, sites, canonical, str(body.get("note", ""))))
+            elif action == "announce":
+                return self.send(200, D.send_announce(DASH, did, title, str(body.get("note", ""))))
+            else:
+                return self.send(400, {"error": "bad request"})
+            return self.send(200, D.summary(DASH, D.get(DASH, did)))
         if path == "/api/refresh":
             DASH.scan()
             threading.Thread(target=DASH.github.refresh, kwargs={"force": True}, daemon=True).start()

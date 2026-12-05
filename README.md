@@ -14,13 +14,16 @@ The project details show what the project is, the last update, what is next, lin
 
 **Чат с Claude** talks to Claude about the project. If a session runs in a Terminal tab, the panel shows its transcript and types the message into that tab; otherwise it runs `claude -p --resume` in the background and writes to the same transcript. A dot on the chat button marks an answer you have not read yet.
 
-The page has two tabs. **Проекты** (projects) holds the blocks below, each of which can be switched off in the header:
+The page has three tabs. **Проекты** (projects) holds the blocks below, each of which can be switched off in the header:
 
+- **Limits**, on top of every tab: the 5-hour and weekly usage of each Claude account, of Codex and of Kimi, with the time until each window resets.
 - **В фокусе сегодня** (today's focus), on top of both tabs: a ☆ on a project, an article or an aeman task adds it here, and your own tasks are typed in directly. Items are checked off and reordered by dragging; unfinished ones carry over to the next day, done ones leave after a day.
 - **Статьи** (articles): unpublished articles and longreads from every roadmap, sorted into ready, in progress and planned by how the roadmap line describes them.
 - **Код** (code) and **Бизнес и медиа** (business and media): project cards, split by the section of `MEMORY.md` a project is listed in; a project can be moved by hand.
 
 **Задачи aeman** lists your open tasks on an aeman board, grouped by its colour zones. aeman keeps the board in a git repository; the panel keeps a shallow clone and pulls it every 5 minutes with the `gh` credentials. Any task or article can be removed from the panel with ×.
+
+**Статьи** (articles) is an editor for articles that Claude writes. It lists every article from the roadmaps with its stage (idea, draft, review, edits with the model, ready, published), its Russian and English versions and the sites it is published on. The editor shows the raw Markdown with all its markup, as Sublime Text does, and the images under the lines that reference them. You edit in place, and the file is saved as you type. Select a fragment to comment on it; **Отправить правки нейросети** sends every new comment as a task file to the Claude session that last wrote the article, so the session that knows the article makes the edits. An empty English tab offers a translation, with an option to retake the screenshots. **Опубликовать** publishes to the ticked sites (Habr, Medium, dev.to, LinkedIn, the aenix.io and cozystack.io blogs or a site you describe); the English site marked canonical goes first, and the others link to it.
 
 ## Phone
 
@@ -46,6 +49,7 @@ Requirements: macOS with Terminal.app, Python 3.11+, `git`, `gh` (signed in) and
 | `~/.claude/projects/*/*.jsonl` | which sessions worked on which project, chat transcripts |
 | `~/.claude/sessions/*.json`, Terminal.app | sessions running right now and their tabs |
 | the aeman board repository | your aeman tasks |
+| the statusline input of Claude Code, Codex session logs, the Kimi coding API | usage limits |
 
 Everything the panel adds itself (snoozes, hidden projects, focus, read marks, paired phones) lives in `~/.claude-dashboard/state.json`.
 
@@ -58,6 +62,9 @@ Everything the panel adds itself (snoozes, hidden projects, focus, read marks, p
 | `CLAUDE_DASH_DATA` | `~/.claude-dashboard` |
 | `CLAUDE_DASH_AEMAN_REPO` | `aenix-org/aeman-db` |
 | `CLAUDE_DASH_AEMAN_USER` | `tym83` |
+| `CLAUDE_DASH_KIMI_PODS` | none; Kimi accounts logged in inside Kubernetes pods, one per line: `label|kubeconfig|context|namespace|selector|kimi home|uid` |
+
+Claude Code passes the rate limits only to the statusline, so the limits of Claude accounts need a statusline wrapper that saves them to `~/.claude-dashboard/limits/claude-<account>.json` and then runs your usual statusline.
 
 ## License
 
