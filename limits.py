@@ -5,7 +5,8 @@ Claude: Claude Code passes rate limits to the statusline; a wrapper
 so the account that is not logged in right now shows its last known state.
 Codex: its session logs carry rate_limits events.
 Kimi: the coding API's /usages, asked with the kimi CLI's own login (see
-kimi_usage.py); the drift-evolver account is asked from inside its pod.
+kimi_usage.py); accounts logged in inside Kubernetes pods are listed in
+CLAUDE_DASH_KIMI_PODS and asked from inside their pods.
 """
 import glob
 import json
@@ -101,8 +102,11 @@ def codex(home: Path):
 
 
 KIMI_TTL = 600
-KUBE = ["kubectl", "--kubeconfig", os.path.expanduser("~/workshop.txt"), "--context", "admin@workshop", "-n", "tenant-kuberoot"]
-_kimi = {"mac": None, "cluster": None, "at": 0, "busy": False}
+# Kimi accounts logged in inside Kubernetes pods, one per line of CLAUDE_DASH_KIMI_PODS:
+#   label|kubeconfig|context|namespace|label selector|kimi home in the pod|uid
+KIMI_PODS = [line.split("|") for line in os.environ.get("CLAUDE_DASH_KIMI_PODS", "").splitlines()
+             if line.count("|") == 6]
+_kimi = {"at": 0, "busy": False, "accounts": {}}
 _kimi_lock = threading.Lock()
 
 
@@ -111,31 +115,38 @@ def _kimi_mac(home: Path):
     return windows
 
 
-def _kimi_cluster():
-    """Ask from inside the drift-evolver pod, as its own user, so the pod's login is refreshed in place."""
-    pod = subprocess.run(KUBE + ["get", "pods", "-o", "name", "-l", "app=drift-evolver"], capture_output=True, text=True, timeout=30).stdout.split()
+def _kimi_pod(kubeconfig, context, namespace, selector, kimi_home, uid):
+    """Ask from inside the pod, as the pod's own user, so its login is refreshed in place."""
+    kube = ["kubectl", "--kubeconfig", os.path.expanduser(kubeconfig), "--context", context, "-n", namespace]
+    pod = subprocess.run(kube + ["get", "pods", "-o", "name", "-l", selector], capture_output=True, text=True, timeout=30).stdout.split()
     if not pod:
-        pod = [p for p in subprocess.run(KUBE + ["get", "pods", "-o", "name"], capture_output=True, text=True, timeout=30).stdout.split() if "drift-evolver" in p]
-    if not pod:
-        raise RuntimeError("под drift-evolver не найден")
-    script = Path(kimi_usage.__file__).read_text() + '\nimport json as _j\nprint(_j.dumps(usage(Path("/work/kimi"))[0]))\n'
-    out = subprocess.run(KUBE + ["exec", "-i", pod[0], "--", "setpriv", "--reuid=1000", "--regid=1000", "--clear-groups",
-                                 "env", "HOME=/work", "python3", "-"], input=script, capture_output=True, text=True, timeout=60)
+        raise RuntimeError("под не найден")
+    script = Path(kimi_usage.__file__).read_text() + f'\nimport json as _j\nprint(_j.dumps(usage(Path({kimi_home!r}))[0]))\n'
+    out = subprocess.run(kube + ["exec", "-i", pod[0], "--", "setpriv", f"--reuid={uid}", f"--regid={uid}", "--clear-groups",
+                                 "env", f"HOME={os.path.dirname(kimi_home)}", "python3", "-"], input=script,
+                         capture_output=True, text=True, timeout=60)
     if out.returncode != 0:
         raise RuntimeError((out.stderr or "ошибка запроса").strip().splitlines()[-1][:200])
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
+def _kimi_sources(home: Path):
+    sources = [("мак", lambda: _kimi_mac(home))] if (home / ".kimi-code" / "credentials").is_dir() else []
+    for label, *args in KIMI_PODS:
+        sources.append((label, lambda a=args: _kimi_pod(*a)))
+    return sources
+
+
 def _kimi_refresh(home: Path):
     result = {}
-    for key, fn in (("mac", lambda: _kimi_mac(home)), ("cluster", _kimi_cluster)):
+    for label, fn in _kimi_sources(home):
         try:
-            result[key] = {"windows": fn(), "updated": time.time()}
+            result[label] = {"windows": fn(), "updated": time.time()}
         except Exception as exc:  # keep the previous numbers and show why they are old
-            prev = _kimi.get(key) or {}
-            result[key] = {"windows": prev.get("windows", []), "updated": prev.get("updated"), "error": str(exc)[:200]}
+            prev = _kimi["accounts"].get(label) or {}
+            result[label] = {"windows": prev.get("windows", []), "updated": prev.get("updated"), "error": str(exc)[:200]}
     with _kimi_lock:
-        _kimi.update(result, at=time.time(), busy=False)
+        _kimi.update(accounts=result, at=time.time(), busy=False)
 
 
 def kimi(home: Path):
@@ -146,11 +157,10 @@ def kimi(home: Path):
     if stale:
         threading.Thread(target=_kimi_refresh, args=(home,), daemon=True).start()
     out = []
-    for key, label in (("mac", "мак"), ("cluster", "drift-evolver")):
-        d = _kimi.get(key) or {}
-        note = d.get("error") or ("загружаю…" if not d else "")
+    for label, _ in _kimi_sources(home):
+        d = _kimi["accounts"].get(label) or {}
         out.append({"service": "Kimi", "account": label, "plan": "", "updated": d.get("updated"),
-                    "windows": d.get("windows", []), "note": note})
+                    "windows": d.get("windows", []), "note": d.get("error") or ("" if d else "загружаю…")})
     return out
 
 
