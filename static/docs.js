@@ -343,7 +343,7 @@ const Docs = (() => {
       return `<div class="dk-site-row">
         <input type="checkbox" class="pub-site" value="${k}" ${missing || url ? "" : ""} ${missing ? "disabled" : ""} title="${missing || "Опубликовать здесь"}">
         <b>${esc(label)}${k === "habr" ? ` <span class="muted small">до выбора хабов</span>` : ""}</b>
-        ${EN.includes(k) ? `<label class="small" title="Канонический адрес английской версии: остальные площадки сошлются на него и выйдут после него"><input type="radio" name="canon" value="${k}" ${canon === k ? "checked" : ""}> канон</label>` : `<span></span>`}
+        ${EN.includes(k) ? `<label class="small" title="Канонический адрес английской версии: остальные площадки сошлются на него и выйдут после него"><input type="radio" name="canon" value="${k}" ${canon === k ? "checked" : ""} onchange="Docs.setCanonical('${k}')"> канон</label>` : `<span></span>`}
         <input type="text" placeholder="ссылка на публикацию" value="${esc(url)}" onchange="Docs.setUrl('${k}', this.value)">
         ${k === "other" ? `<textarea id="otherNote" rows="2" placeholder="Куда и как публиковать: репозиторий, путь, формат"></textarea>` : ""}
         ${missing ? `<span class="muted small">${missing}</span>` : ""}</div>`;
@@ -352,7 +352,7 @@ const Docs = (() => {
       <p class="muted small">Отметьте площадки и, если нужно, каноническую английскую: она выйдет первой, остальные английские — после неё и со ссылкой на неё. Хабр доводится до выбора хабов, дальше вы сами.</p>
       ${rows}
       <div><button class="btn primary" ${D.doc.stage === "agent" ? "disabled" : ""} onclick="Docs.publishChecked()">Опубликовать отмеченные</button>
-        <label class="small"><input type="radio" name="canon" value="" ${canon ? "" : "checked"}> без канонической</label>
+        <label class="small"><input type="radio" name="canon" value="" ${canon ? "" : "checked"} onchange="Docs.setCanonical('')"> без канонической</label>
         <button class="btn" onclick="Docs.menu(null)">Закрыть</button></div></div>`;
   }
   function publishChecked() {
@@ -363,6 +363,7 @@ const Docs = (() => {
   }
   const announce = () => task("announce", { note: $("#annNote")?.value || "" }, "Анонс заказан");
   async function setUrl(site, url) { const r = await api(`/api/doc/${D.doc.id}/published`, { site, url }); D.doc.published = r.published; D.doc.stage = r.stage; }
+  async function setCanonical(site) { const r = await api(`/api/doc/${D.doc.id}/canonical`, { site }); D.doc.canonical = r.canonical; toast(site ? "Каноническая площадка: " + D.sites[site] : "Без канонической площадки"); }
   async function setStage(stage) { const r = await api(`/api/doc/${D.doc.id}/stage`, { stage }); D.doc.stage = r.stage; }
 
   /* ---------------- public ---------------- */
@@ -374,7 +375,7 @@ const Docs = (() => {
       renderList(); await loadList(); if (!D.doc) renderList();
     },
     active: () => !!D.doc,
-    open, close, send, translate, draft, menu, publishChecked, announce, setUrl, setStage,
+    open, close, send, translate, draft, menu, publishChecked, setCanonical, announce, setUrl, setStage,
     startComment, cancelComment, saveComment, delComment, jump, reload,
     overwrite: () => flush(true),
     lang(l) { flush(); D.lang = l; D.dirty = false; renderEditor(); },

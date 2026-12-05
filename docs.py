@@ -480,8 +480,8 @@ class Docs:
         if not sites:
             return {"ok": False, "error": "отметьте хотя бы одну площадку"}
         en_sites = [x for x in sites if x in self.EN_SITES]
-        if canonical and canonical not in en_sites:
-            return {"ok": False, "error": "каноническая площадка должна быть среди отмеченных"}
+        if canonical and canonical not in en_sites and not (d.get("published") or {}).get(canonical):
+            return {"ok": False, "error": "каноническая площадка должна быть среди отмеченных или уже опубликована"}
         self.update(dash, did, lambda x: x.__setitem__("canonical", canonical or None))
         rec = lambda site: (f"`curl -s -X POST {API}/api/doc/{did}/published -H 'X-Dashboard: 1' "
                             f"-d '{{\"site\":\"{site}\",\"url\":\"<ссылка>\"}}'`")
@@ -505,11 +505,17 @@ class Docs:
         lines = self.header(d, title)
         lines += ["Владелец отметил площадки в панели и нажал «Опубликовать отмеченные»: это его одобрение текста, "
                   "публикуй без дополнительного согласования. Площадки:", ""]
-        order = ([canonical] if canonical else []) + [x for x in sites if x != canonical]
+        order = ([canonical] if canonical and not (d.get("published") or {}).get(canonical) else []) + \
+            [x for x in sites if x != canonical]
         for n, site in enumerate(order, 1):
             lines.append(f"{n}. {how[site]}")
         lines.append("")
-        if canonical:
+        done_url = (d.get("published") or {}).get(canonical) if canonical else None
+        if canonical and done_url:
+            others = [SITES[x] for x in en_sites if x != canonical]
+            lines += [f"Канонический адрес английской версии уже есть: {done_url} ({SITES[canonical]}). "
+                      "Заново там не публикуй, используй этот адрес."]
+        elif canonical:
             others = [SITES[x] for x in en_sites if x != canonical]
             lines += [f"Канонический адрес английской версии — {SITES[canonical]}. Опубликуй её первой и запиши адрес "
                       f"в панель: {rec(canonical)}."]
@@ -523,6 +529,8 @@ class Docs:
             lines += ["Хабр от канонического адреса не зависит: это русская версия, её можно готовить сразу."]
         lines += ["", "После каждой публикации запиши её адрес в панель той же командой с кодом площадки "
                       f"({', '.join(order)}) и отметь публикацию в разделе «Статьи» роадмапа проекта."]
+        if not order:
+            return {"ok": False, "error": "отмеченные площадки уже опубликованы"}
         if note.strip() and "other" not in sites:
             lines += ["", f"Дополнительно от владельца: {note.strip()}"]
         lines += self.footer(did)
