@@ -313,6 +313,8 @@ const Docs = (() => {
     if (D.sending) return;  // a double click must not send the task twice
     D.sending = true;
     document.querySelectorAll(".docs-edit .btn.primary").forEach(b => b.disabled = true);
+    const pressed = document.activeElement?.closest?.("button");  // show at once that the click was taken
+    if (pressed) { pressed.disabled = true; pressed.textContent = "Отправляю…"; }
     try { await flush(); var r = await api(`/api/doc/${D.doc.id}/${path}`, body); }
     finally { D.sending = false; }
     if (!r.ok) { renderEditor(); return toast(r.error || "Не получилось"); }
