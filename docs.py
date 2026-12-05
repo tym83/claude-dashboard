@@ -96,14 +96,14 @@ def session_status(sid):
     """busy / idle / … of a Claude session running in a terminal right now, or None."""
     for p in (HOME / ".claude" / "sessions").glob("*.json"):
         try:
-            info = json.loads(p.read_text().split("\n")[0])
+            info = json.JSONDecoder().raw_decode(p.read_text())[0]
         except (OSError, ValueError):
             continue
         if info.get("sessionId") == sid:
             try:
                 os.kill(int(info.get("pid")), 0)
             except (OSError, TypeError, ValueError):
-                return None
+                continue  # an old file of the same session; a newer process may have its own
             return info.get("status") or "idle"
     return None
 

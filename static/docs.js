@@ -310,9 +310,12 @@ const Docs = (() => {
 
   /* ---------------- tasks ---------------- */
   async function task(path, body, okMsg) {
-    await flush();
-    const r = await api(`/api/doc/${D.doc.id}/${path}`, body);
-    if (!r.ok) return toast(r.error || "Не получилось");
+    if (D.sending) return;  // a double click must not send the task twice
+    D.sending = true;
+    document.querySelectorAll(".docs-edit .btn.primary").forEach(b => b.disabled = true);
+    try { await flush(); var r = await api(`/api/doc/${D.doc.id}/${path}`, body); }
+    finally { D.sending = false; }
+    if (!r.ok) { renderEditor(); return toast(r.error || "Не получилось"); }
     toast(okMsg + (r.via === "terminal" ? " — в открытую сессию проекта в терминале" : " — в фоновую сессию проекта"));
     D.menu = null; await reload();
   }

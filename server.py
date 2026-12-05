@@ -84,6 +84,15 @@ def load_json(path: Path, default):
         return default
 
 
+def load_session_file(path: Path) -> dict:
+    """~/.claude/sessions/<pid>.json. Claude Code sometimes leaves stray bytes after the object
+    (a shorter rewrite over a longer file), so only the first JSON value is read."""
+    try:
+        return json.JSONDecoder().raw_decode(path.read_text())[0]
+    except (OSError, ValueError):
+        return {}
+
+
 def save_json(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -499,7 +508,7 @@ class Sessions:
     def running():
         live = {}
         for path in SESSIONS_DIR.glob("*.json"):
-            info = load_json(path, {})
+            info = load_session_file(path)
             pid, sid = info.get("pid"), info.get("sessionId")
             if not pid or not sid:
                 continue
@@ -1241,6 +1250,12 @@ class Dashboard:
             return {"ok": False, "error": "пустое сообщение"}
         with self.lock:
             live = self.live.get(sid) if sid else None
+        if sid and not live:
+            # The scan is up to 90 s old: a session opened since then must not get a second,
+            # background copy of itself.
+            live = Sessions.running().get(sid)
+        if sid and not live and sid in headless_sessions():
+            return {"ok": False, "error": "эта сессия сейчас работает в фоне; дождитесь, пока она закончит"}
         if live:
             ok = type_into_tty(live["tty"], text)
             return {"ok": ok, "session": sid, "via": "terminal",
