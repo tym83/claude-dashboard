@@ -91,7 +91,7 @@ const Docs = (() => {
   function blockHtml(t, i) {
     const type = blockType(t, i);
     const pics = type === "img" ? `<div class="pics" contenteditable="false">${[...t.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)]
-      .map(m => `<img src="${esc(imgUrl(m[2]))}" alt="${esc(m[1])}" loading="lazy">`).join("")}</div>` : "";
+      .map(m => `<img src="${esc(imgUrl(m[2]))}" alt="${esc(m[1])}" loading="lazy" onerror="this.outerHTML='<div class=&quot;img-miss&quot;>Картинка не загрузилась: файла нет по этому адресу</div>'">`).join("")}</div>` : "";
     return `<div class="blk t-${type}"><div class="src" contenteditable="plaintext-only" spellcheck="true">${inline(t, type)}</div>${pics}</div>`;
   }
   function markComments() {
