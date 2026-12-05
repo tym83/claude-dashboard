@@ -288,8 +288,9 @@ body[data-page=aeman] .projects-only, body[data-page=docs] .projects-only, body[
 .doc { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px 28px; font: 14px/1.6 "SF Mono", Menlo, Consolas, monospace; color: var(--ink); min-height: 60vh; }
 .doc.empty { font-family: inherit; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
 .blk { margin: 0 0 1.6em; }
-.src { outline: none; white-space: pre-wrap; word-wrap: break-word; border-radius: 4px; padding: 1px 3px; margin: 0 -3px; }
-.src:focus { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+#doc { outline: none; }
+.src { display: block; white-space: pre-wrap; word-wrap: break-word; }
+.pics { display: block; user-select: none; }
 /* Raw Markdown as in Sublime: one size and weight, the markup only coloured. */
 .t-title .src, .t-h1 .src, .t-h2 .src, .t-h3 .src { color: #a1471f; }
 .t-quote .src { color: var(--ink-2); }

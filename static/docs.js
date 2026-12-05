@@ -90,9 +90,11 @@ const Docs = (() => {
   }
   function blockHtml(t, i) {
     const type = blockType(t, i);
-    const pics = type === "img" ? `<div class="pics" contenteditable="false">${[...t.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)]
-      .map(m => `<img src="${esc(imgUrl(m[2]))}" alt="${esc(m[1])}" loading="lazy" onerror="this.outerHTML='<div class=&quot;img-miss&quot;>Картинка не загрузилась: файла нет по этому адресу</div>'">`).join("")}</div>` : "";
-    return `<div class="blk t-${type}"><div class="src" contenteditable="plaintext-only" spellcheck="true">${inline(t, type)}</div>${pics}</div>`;
+    const pics = type === "img" ? `<span class="pics" contenteditable="false">${[...t.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)]
+      .map(m => `<img src="${esc(imgUrl(m[2]))}" alt="${esc(m[1])}" loading="lazy" onerror="this.outerHTML='<div class=&quot;img-miss&quot;>Картинка не загрузилась: файла нет по этому адресу</div>'">`).join("")}</span>` : "";
+    // The whole document is one editable field, as in a text editor: paragraphs can be joined,
+    // split and selected together. Images are non-editable islands under their Markdown line.
+    return `<div class="blk t-${type}"><span class="src">${inline(t, type)}</span>${pics}</div>`;
   }
   function markComments() {
     const comments = D.doc.comments.filter(c => c.lang === D.lang && c.status !== "done");
@@ -135,8 +137,22 @@ const Docs = (() => {
     loadList().then(renderList); renderList();
   }
   function cur() { return D.doc[D.lang]; }
+  function nodeText(n) {
+    if (n.nodeType === 3) return n.data;
+    if (n.nodeType !== 1 || n.classList.contains("pics")) return "";
+    if (n.tagName === "BR") return "\n";
+    let out = "";
+    for (const c of n.childNodes) {
+      const t = nodeText(c);
+      if (c.nodeType === 1 && (c.tagName === "DIV" || c.tagName === "P") && out && !out.endsWith("\n")) out += "\n";
+      out += t;
+    }
+    return out;
+  }
   function docText() {
-    return [...document.querySelectorAll("#doc .src")].map(e => e.innerText.replace(/\n$/, "")).join("\n\n") + "\n";
+    const doc = $("#doc");
+    const parts = [...doc.childNodes].map(nodeText).map(t => t.replace(/\n+$/, "")).filter(t => t.trim() !== "");
+    return parts.join("\n\n") + "\n";
   }
   function stageSelect() {
     const auto = ["agent", "published"].includes(D.doc.stage);
@@ -158,7 +174,7 @@ const Docs = (() => {
     const other = D.lang === "ru" ? "en" : "ru";
     let body;
     if (c.exists) {
-      body = `<div id="doc" class="doc" lang="${D.lang}">${splitBlocks(c.text).map(blockHtml).join("")}</div>`;
+      body = `<div id="doc" class="doc" lang="${D.lang}" contenteditable="plaintext-only" spellcheck="true">${splitBlocks(c.text).map(blockHtml).join("")}</div>`;
     } else if (d[other].exists) {
       const lang = D.lang === "en" ? "английскую" : "русскую";
       body = `<div class="doc empty"><p>${D.lang === "en" ? "Английской" : "Русской"} версии ещё нет.</p>
@@ -210,21 +226,14 @@ const Docs = (() => {
   function bindDoc() {
     const doc = $("#doc");
     doc.addEventListener("input", () => { D.dirty = true; setSave("не сохранено"); clearTimeout(D.timer); D.timer = setTimeout(flush, 1200); });
+    // Colours and images are redrawn when the editor loses focus, so the caret never jumps while typing.
     doc.addEventListener("focusout", e => {
-      const src = e.target.closest?.(".src"); if (!src) return;
-      const blk = src.parentElement, t = src.innerText.replace(/\n$/, "");
-      const idx = [...doc.children].indexOf(blk);
-      if (/\n\s*\n/.test(t) || !t.trim()) { flush(); rerender(); return; }
-      const fresh = document.createElement("div"); fresh.innerHTML = blockHtml(t, idx);
-      const nb = fresh.firstElementChild;
-      if (nb.className !== blk.className || nb.querySelector(".pics")?.innerHTML !== blk.querySelector(".pics")?.innerHTML || src.innerHTML !== nb.firstElementChild.innerHTML) {
-        blk.replaceWith(nb); markCommentsIn(nb);
-      }
+      if (e.relatedTarget && doc.contains(e.relatedTarget)) return;
+      if (e.relatedTarget?.closest?.("#cmtBtn, #cmtBox")) return;
+      if (D.dirty) flush();
+      rerender();
     });
     document.onselectionchange = selectionChanged;
-  }
-  function markCommentsIn(blk) {
-    for (const c of D.doc.comments.filter(c => c.lang === D.lang && c.status !== "done")) wrap(blk.querySelector(".src"), c.quote, c);
   }
   function rerender() {
     const y = window.scrollY; D.doc[D.lang].text = docText(); renderEditor(); window.scrollTo(0, y);
