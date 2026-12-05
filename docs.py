@@ -308,7 +308,7 @@ class Docs:
     def summary(self, dash, d, with_text=False):
         self.settle(dash, d)
         proj = dash.projects.get(d["project"])
-        out = {k: d.get(k) for k in ("id", "project", "published", "note", "job", "last_job", "retake_en", "discovered")}
+        out = {k: d.get(k) for k in ("id", "project", "published", "note", "job", "last_job", "retake_en", "discovered", "canonical")}
         out["project_title"] = proj["title"] if proj else d["project"]
         out["stage"] = self.stage(dash, d)
         out["comments"] = d.get("comments", [])
@@ -471,34 +471,62 @@ class Docs:
         lines += self.footer(did)
         return self.send_task(dash, did, "draft", lines)
 
-    def send_publish(self, dash, did, title, site, note):
+    EN_SITES = ("aenix", "cozystack", "medium", "devto", "linkedin", "other")
+
+    def send_publish(self, dash, did, title, sites, canonical, note):
+        """One task for every ticked site, in an order that lets the canonical URL exist first."""
         d = self.get(dash, did, register=True)
-        lines = self.header(d, title)
-        record = (f"После публикации запиши ссылку в панель: `curl -s -X POST {API}/api/doc/{did}/published "
-                  f"-H 'X-Dashboard: 1' -d '{{\"site\":\"{site}\",\"url\":\"<ссылка>\"}}'` и отметь публикацию "
-                  f"в разделе «Статьи» роадмапа проекта.")
-        approved = "Владелец нажал кнопку публикации в панели: это его одобрение текста, публикуй без дополнительного согласования. "
-        texts = {
-            "habr": [approved + "Опубликуй русскую версию на Хабре в аккаунте владельца через Claude in Chrome.",
-                     "Разметка Хабра: первая строка — заголовок без #, разделы #, подразделы ##, без ###. "
-                     "Картинки PNG, JPG или GIF, файл не больше 5 МБ. Сначала сделай выгрузку в ~/Downloads/<короткое-имя>-habr/ "
-                     "(article.md и img/ с именами 01…NN в порядке появления в тексте), потом публикуй. "
-                     "Хабы и теги подбери по теме; если статья про Cozystack или Ænix, публикуй в блоге компании Ænix."],
-            "medium": [approved + "Опубликуй английскую версию на Medium в аккаунте владельца через Claude in Chrome, с картинками."],
-            "devto": [approved + "Опубликуй английскую версию на dev.to в аккаунте владельца через Claude in Chrome "
-                      "(если в окружении есть DEVTO_API_KEY — через API), с картинками, обложкой и тегами по теме."],
-            "linkedin": [approved + "Опубликуй английскую версию как статью LinkedIn (не пост) в аккаунте владельца "
-                         "через Claude in Chrome, с картинками."],
-            "aenix": [approved + "Опубликуй статью в блоге aenix.io по правилам ~/projects/aenix-site/aenix.io/CLAUDE.md: "
-                      "EN и DE, автор Тимур, PR в aenix-io/aenix.io, мерж после зелёного CI."],
-            "cozystack": ["Подготовь статью для блога cozystack.io по правилам раздела «Блог cozystack.io» в ~/.claude/CLAUDE.md "
-                          "(английская версия, ветка blog/<slug>, page bundle с картинками). Это чужой репозиторий: "
-                          "покажи владельцу текст PR в ответе и создай PR только после его одобрения."],
-            "other": [approved + "Опубликуй статью так, как просит владелец:", note.strip() or "(владелец не написал куда)"],
+        sites = [x for x in SITES if x in sites]
+        if not sites:
+            return {"ok": False, "error": "отметьте хотя бы одну площадку"}
+        en_sites = [x for x in sites if x in self.EN_SITES]
+        if canonical and canonical not in en_sites:
+            return {"ok": False, "error": "каноническая площадка должна быть среди отмеченных"}
+        self.update(dash, did, lambda x: x.__setitem__("canonical", canonical or None))
+        rec = lambda site: (f"`curl -s -X POST {API}/api/doc/{did}/published -H 'X-Dashboard: 1' "
+                            f"-d '{{\"site\":\"{site}\",\"url\":\"<ссылка>\"}}'`")
+        how = {
+            "habr": "Хабр — русская версия, в аккаунте владельца через Claude in Chrome. Разметка Хабра: первая строка — "
+                    "заголовок без #, разделы #, подразделы ##, без ###; картинки PNG, JPG или GIF до 5 МБ. Сначала выгрузка "
+                    "в ~/Downloads/<короткое-имя>-habr/ (article.md и img/ 01…NN по порядку появления). Если статья про "
+                    "Cozystack или Ænix — в блоге компании Ænix. Заполни текст и картинки и дойди до экрана, где выбирают "
+                    "хабы и теги; хабы не заполняй и дальше не нажимай — дальше владелец сам. На этом шаге запиши в панель "
+                    f"адрес черновика: {rec('habr')}.",
+            "medium": "Medium — английская версия, в аккаунте владельца через Claude in Chrome, с картинками.",
+            "devto": "dev.to — английская версия, через Claude in Chrome (или API, если есть DEVTO_API_KEY), с обложкой и тегами.",
+            "linkedin": "LinkedIn — английская версия как статья LinkedIn (не пост), через Claude in Chrome, с картинками.",
+            "aenix": "Блог aenix.io — по правилам ~/projects/aenix-site/aenix.io/CLAUDE.md: EN и DE, автор Тимур, "
+                     "PR в aenix-io/aenix.io, мерж после зелёного CI; адрес — страница поста после деплоя.",
+            "cozystack": "Блог cozystack.io — по правилам раздела «Блог cozystack.io» в ~/.claude/CLAUDE.md (английская "
+                         "версия, ветка blog/<slug>, page bundle). Это чужой репозиторий: текст PR покажи владельцу и создай "
+                         "PR только после его одобрения; адрес появится после мержа мейнтейнерами.",
+            "other": "Другой ресурс — так, как просит владелец: " + (note.strip() or "(владелец не написал куда)"),
         }
-        lines += texts[site] + ([""] + [f"Дополнительно от владельца: {note.strip()}"] if note.strip() and site != "other" else [])
-        lines += ["", record] + self.footer(did)
-        return self.send_task(dash, did, "publish-" + site, lines)
+        lines = self.header(d, title)
+        lines += ["Владелец отметил площадки в панели и нажал «Опубликовать отмеченные»: это его одобрение текста, "
+                  "публикуй без дополнительного согласования. Площадки:", ""]
+        order = ([canonical] if canonical else []) + [x for x in sites if x != canonical]
+        for n, site in enumerate(order, 1):
+            lines.append(f"{n}. {how[site]}")
+        lines.append("")
+        if canonical:
+            others = [SITES[x] for x in en_sites if x != canonical]
+            lines += [f"Канонический адрес английской версии — {SITES[canonical]}. Опубликуй её первой и запиши адрес "
+                      f"в панель: {rec(canonical)}."]
+            if others:
+                lines += [f"Остальные английские площадки ({', '.join(others)}) публикуй только после того, как канонический "
+                          "адрес появился, и везде указывай его как канонический: на Medium — импорт или «Originally published at», "
+                          "на dev.to — canonical_url, в статье LinkedIn и на других площадках — строка «Originally published at <адрес>» "
+                          "в начале. Если канонический адрес пока не появился (например, PR ждёт мейнтейнеров), остальные "
+                          "английские площадки не публикуй и напиши владельцу, что ждёшь."]
+        if "habr" in sites:
+            lines += ["Хабр от канонического адреса не зависит: это русская версия, её можно готовить сразу."]
+        lines += ["", "После каждой публикации запиши её адрес в панель той же командой с кодом площадки "
+                      f"({', '.join(order)}) и отметь публикацию в разделе «Статьи» роадмапа проекта."]
+        if note.strip() and "other" not in sites:
+            lines += ["", f"Дополнительно от владельца: {note.strip()}"]
+        lines += self.footer(did)
+        return self.send_task(dash, did, "publish", lines)
 
     def send_announce(self, dash, did, title, note):
         d = self.get(dash, did, register=True)

@@ -1554,8 +1554,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, D.send_translate(DASH, did, title, "ru" if body.get("to") == "ru" else "en", bool(body.get("retake"))))
             elif action == "draft":
                 return self.send(200, D.send_draft(DASH, did, title, str(body.get("note", ""))))
-            elif action == "publish" and body.get("site") in docs.SITES:
-                return self.send(200, D.send_publish(DASH, did, title, body["site"], str(body.get("note", ""))))
+            elif action == "publish":
+                sites = [x for x in (body.get("sites") or [body.get("site")]) if x in docs.SITES]
+                canonical = body.get("canonical") if body.get("canonical") in docs.SITES else None
+                return self.send(200, D.send_publish(DASH, did, title, sites, canonical, str(body.get("note", ""))))
             elif action == "announce":
                 return self.send(200, D.send_announce(DASH, did, title, str(body.get("note", ""))))
             else:

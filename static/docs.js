@@ -163,7 +163,7 @@ const Docs = (() => {
   }
   function jobLine() {
     const j = D.doc.job, l = D.doc.last_job;
-    const what = k => ({ comments: "правки по комментариям", draft: "черновик", announce: "анонс", "translate-en": "перевод на английский", "translate-ru": "перевод на русский" })[k]
+    const what = k => ({ comments: "правки по комментариям", publish: "публикация", draft: "черновик", announce: "анонс", "translate-en": "перевод на английский", "translate-ru": "перевод на русский" })[k]
       || (k.startsWith("publish-") ? "публикация: " + (D.sites[k.slice(8)] || k) : k);
     if (j && D.doc.stage === "agent") return `<div class="dk-job run">Нейросеть работает: ${esc(what(j.kind))}… <a href="#" onclick="Docs.chat(); return false">чат проекта</a></div>`;
     if (l) return `<div class="dk-job">Последнее задание — ${esc(what(l.kind))}, ${dateTime(l.done_at)}. <a href="#" onclick="Docs.chat(); return false">Ответ в чате проекта</a></div>`;
@@ -334,19 +334,33 @@ const Docs = (() => {
         <div><button class="btn primary" onclick="Docs.announce()">Сделать анонс</button> <button class="btn" onclick="Docs.menu(null)">Закрыть</button></div></div>`;
       return;
     }
+    const EN = ["aenix", "cozystack", "medium", "devto", "linkedin", "other"];
+    const canon = D.doc.canonical || "";
     const rows = Object.entries(D.sites).map(([k, label]) => {
       const url = (D.doc.published || {})[k] || "";
-      const needEn = ["medium", "devto", "linkedin", "aenix", "cozystack"].includes(k), needRu = k === "habr";
+      const needEn = EN.includes(k) && k !== "other", needRu = k === "habr";
       const missing = (needEn && !D.doc.en.exists) ? "нужна английская версия" : (needRu && !D.doc.ru.exists) ? "нужна русская версия" : "";
-      return `<div class="dk-site-row"><span class="dk-site ${url ? "on" : ""}">${SITE_ICON[k]}</span><b>${esc(label)}</b>
-        ${k === "other" ? `<textarea id="otherNote" rows="2" placeholder="Куда и как публиковать: репозиторий, путь, формат"></textarea>` : ""}
+      return `<div class="dk-site-row">
+        <input type="checkbox" class="pub-site" value="${k}" ${missing || url ? "" : ""} ${missing ? "disabled" : ""} title="${missing || "Опубликовать здесь"}">
+        <b>${esc(label)}${k === "habr" ? ` <span class="muted small">до выбора хабов</span>` : ""}</b>
+        ${EN.includes(k) ? `<label class="small" title="Канонический адрес английской версии: остальные площадки сошлются на него и выйдут после него"><input type="radio" name="canon" value="${k}" ${canon === k ? "checked" : ""}> канон</label>` : `<span></span>`}
         <input type="text" placeholder="ссылка на публикацию" value="${esc(url)}" onchange="Docs.setUrl('${k}', this.value)">
-        <button class="btn" ${missing || D.doc.stage === "agent" ? "disabled" : ""} title="${missing}" onclick="Docs.publish('${k}')">${url ? "Обновить" : "Опубликовать"}</button>
+        ${k === "other" ? `<textarea id="otherNote" rows="2" placeholder="Куда и как публиковать: репозиторий, путь, формат"></textarea>` : ""}
         ${missing ? `<span class="muted small">${missing}</span>` : ""}</div>`;
     }).join("");
-    el.innerHTML = `<div class="dk-menu"><b>Публикация</b>${rows}<div><button class="btn" onclick="Docs.menu(null)">Закрыть</button></div></div>`;
+    el.innerHTML = `<div class="dk-menu"><b>Публикация</b>
+      <p class="muted small">Отметьте площадки и, если нужно, каноническую английскую: она выйдет первой, остальные английские — после неё и со ссылкой на неё. Хабр доводится до выбора хабов, дальше вы сами.</p>
+      ${rows}
+      <div><button class="btn primary" ${D.doc.stage === "agent" ? "disabled" : ""} onclick="Docs.publishChecked()">Опубликовать отмеченные</button>
+        <label class="small"><input type="radio" name="canon" value="" ${canon ? "" : "checked"}> без канонической</label>
+        <button class="btn" onclick="Docs.menu(null)">Закрыть</button></div></div>`;
   }
-  const publish = site => task("publish", { site, note: site === "other" ? ($("#otherNote")?.value || "") : "" }, "Публикация заказана");
+  function publishChecked() {
+    const sites = [...document.querySelectorAll(".pub-site:checked")].map(x => x.value);
+    if (!sites.length) return toast("Отметьте хотя бы одну площадку");
+    const canonical = document.querySelector('input[name="canon"]:checked')?.value || "";
+    task("publish", { sites, canonical, note: $("#otherNote")?.value || "" }, "Публикация заказана");
+  }
   const announce = () => task("announce", { note: $("#annNote")?.value || "" }, "Анонс заказан");
   async function setUrl(site, url) { const r = await api(`/api/doc/${D.doc.id}/published`, { site, url }); D.doc.published = r.published; D.doc.stage = r.stage; }
   async function setStage(stage) { const r = await api(`/api/doc/${D.doc.id}/stage`, { stage }); D.doc.stage = r.stage; }
@@ -360,7 +374,7 @@ const Docs = (() => {
       renderList(); await loadList(); if (!D.doc) renderList();
     },
     active: () => !!D.doc,
-    open, close, send, translate, draft, menu, publish, announce, setUrl, setStage,
+    open, close, send, translate, draft, menu, publishChecked, announce, setUrl, setStage,
     startComment, cancelComment, saveComment, delComment, jump, reload,
     overwrite: () => flush(true),
     lang(l) { flush(); D.lang = l; D.dirty = false; renderEditor(); },
