@@ -304,6 +304,20 @@ body[data-page=aeman] .projects-only, body[data-page=docs] .projects-only, body[
 mark.cm { background: #fbe7a6; color: inherit; border-radius: 2px; }
 mark.cm.sent { background: #f8d6c4; }
 mark.cm.flash { outline: 2px solid var(--accent); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) mark.cm { background: rgba(233, 196, 106, .28); color: inherit; box-shadow: inset 0 -2px 0 #e9c46a; }
+  :root:not([data-theme="light"]) mark.cm.sent { background: rgba(224, 112, 63, .26); box-shadow: inset 0 -2px 0 #e0703f; }
+  :root:not([data-theme="light"]) .t-title .src, :root:not([data-theme="light"]) .t-h1 .src,
+  :root:not([data-theme="light"]) .t-h2 .src, :root:not([data-theme="light"]) .t-h3 .src { color: #f0a070; }
+  :root:not([data-theme="light"]) .t-code .src, :root:not([data-theme="light"]) .t-table .src,
+  :root:not([data-theme="light"]) .src .ic { color: #a8d080; }
+  :root:not([data-theme="light"]) .src .mk { color: #d9a066; }
+  :root:not([data-theme="light"]) .src .em { color: #d0a0f0; }
+  :root:not([data-theme="light"]) .src .lnk { color: #8ab8ff; }
+  :root:not([data-theme="light"]) .src .url, :root:not([data-theme="light"]) .t-img .src { color: #a8a39a; }
+  :root:not([data-theme="light"]) .dk-c .r { color: var(--ok); }
+}
+mark.cm.sent { background: #f8d6c4; box-shadow: inset 0 -2px 0 var(--accent); }
 .dk-cmtbtn { position: absolute; z-index: 20; }
 .dk-cmtbox { position: absolute; z-index: 20; width: 360px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.15); display: flex; flex-direction: column; gap: 8px; }
 .dk-cmtbox .q { font-size: 12px; color: var(--ink-3); max-height: 80px; overflow: auto; }

@@ -576,6 +576,14 @@ return "missing"''')
     return out.strip() == "ok"
 
 
+def claude_in_front(tty: str) -> bool:
+    """True when the foreground process of this terminal is Claude Code. Without the check a tab
+    whose Claude has exited would take the text as a shell command."""
+    out = run(["ps", "-t", tty.replace("/dev/", ""), "-o", "stat=,comm="])
+    return any("+" in parts[0] and parts[-1].rsplit("/", 1)[-1] == "claude"
+               for parts in (line.split() for line in out.splitlines()) if len(parts) >= 2)
+
+
 def type_into_tty(tty: str, text: str) -> bool:
     """Type a line into the Terminal tab that owns this tty and submit it.
 
@@ -584,6 +592,8 @@ def type_into_tty(tty: str, text: str) -> bool:
     draft. A lone carriage return sent a moment later reads as a real Enter key.
     On an already submitted (empty) prompt it does nothing.
     """
+    if not claude_in_front(tty):
+        return False
     line = " ".join(text.split())
     out = applescript(f'''tell application "Terminal"
 repeat with w in windows
@@ -1234,7 +1244,7 @@ class Dashboard:
         if live:
             ok = type_into_tty(live["tty"], text)
             return {"ok": ok, "session": sid, "via": "terminal",
-                    **({} if ok else {"error": "вкладка терминала не найдена"})}
+                    **({} if ok else {"error": "во вкладке этой сессии Claude уже не работает или вкладка закрыта"})}
         card = self.build(pid, full=True)
         new = not sid or not chat.find_transcript(CLAUDE_DIR, sid)
         if not sid:

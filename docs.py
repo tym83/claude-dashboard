@@ -92,6 +92,28 @@ def expand(raw: str):
     return [raw[:m.start()] + o + raw[m.end():] for o in opts]
 
 
+def session_status(sid):
+    """busy / idle / … of a Claude session running in a terminal right now, or None."""
+    for p in (HOME / ".claude" / "sessions").glob("*.json"):
+        try:
+            info = json.loads(p.read_text().split("\n")[0])
+        except (OSError, ValueError):
+            continue
+        if info.get("sessionId") == sid:
+            try:
+                os.kill(int(info.get("pid")), 0)
+            except (OSError, TypeError, ValueError):
+                return None
+            return info.get("status") or "idle"
+    return None
+
+
+def recently_active(sid, seconds=180):
+    for t in (HOME / ".claude" / "projects").glob(f"*/{sid}.jsonl"):
+        return time.time() - t.stat().st_mtime < seconds
+    return False
+
+
 def find_path(text: str, home):
     if re.search(r"(текста|черновика) (ещё |пока )?нет", text or ""):
         return None
@@ -251,21 +273,17 @@ class Docs:
         sid = job.get("sid")
         if dash.runner.busy(sid):
             return True
-        live = dash.live.get(sid) if sid else None
-        if live and live.get("status") == "busy":
+        if session_status(sid) == "busy":  # read fresh: the panel's own list is up to 90 s old
             return True
-        return time.time() - job.get("at", 0) < 20  # the terminal has not picked the message up yet
+        return time.time() - job.get("at", 0) < 45  # the session has not picked the task up yet
 
     def settle(self, dash, d):
-        """Close a finished job: comments it carried count as worked through."""
+        """Close a finished job. Comments stay "sent" until the session answers through /resolve:
+        the end of a turn alone does not say the edits were made."""
         if d.get("job") and not d.get("discovered") and not self.job_running(dash, d):
             with self.lock:
                 cur = self.data.get(d["id"])
                 if cur and cur.get("job"):
-                    ids = set(cur["job"].get("comments", []))
-                    for c in cur.get("comments", []):
-                        if c["id"] in ids and c["status"] == "sent":
-                            c["status"] = "done"
                     cur["last_job"] = dict(cur["job"], done_at=time.time())
                     cur["job"] = None
                     self.save()
@@ -352,9 +370,15 @@ class Docs:
         self.task_dir.mkdir(parents=True, exist_ok=True)
         path = self.task_dir / f"{did}-{kind}-{int(time.time())}.md"
         path.write_text("\n".join(lines) + "\n")
-        card = dash.build(d["project"], full=True)
-        live = [s for s in card["live_sessions"] if s.get("tty")]
-        sid = (sorted(live, key=lambda s: s.get("status") == "busy")[0]["id"] if live else card.get("chat_session"))
+        sid = self.author_session(dash, d)
+        if sid:
+            if session_status(sid) is None and recently_active(sid):
+                return {"ok": False, "error": "сессия, в которой писалась статья, сейчас работает не в терминале. "
+                                              "Дождитесь, пока она закончит, и отправьте снова"}
+        else:
+            card = dash.build(d["project"], full=True)
+            live = [s for s in card["live_sessions"] if s.get("tty")]
+            sid = (sorted(live, key=lambda s: s.get("status") == "busy")[0]["id"] if live else card.get("chat_session"))
         msg = f"Задание из редактора статей панели: прочитай файл {path} и выполни его."
         res = dash.chat_send(d["project"], sid, msg)
         if not res.get("ok"):
@@ -369,6 +393,28 @@ class Docs:
                     c["status"] = "sent"
         self.update(dash, did, fn)
         return {"ok": True, "via": res.get("via"), "session": res["session"]}
+
+    def author_session(self, dash, d):
+        """The Claude session that last wrote one of the article's files: it knows the article best."""
+        files = [f for f in (d.get("ru"), d.get("en")) if f]
+        best = (0, None)
+        for t in (HOME / ".claude" / "projects").glob("*/*.jsonl"):
+            try:
+                mtime = t.stat().st_mtime
+            except OSError:
+                continue
+            if mtime <= best[0]:
+                continue
+            try:
+                with t.open("rb") as fh:
+                    for line in fh:
+                        if b'"tool_use"' in line and (b'"Edit"' in line or b'"Write"' in line) and \
+                                any(f'"file_path":"{f}"'.encode() in line for f in files):
+                            best = (mtime, t.stem)
+                            break
+            except OSError:
+                continue
+        return best[1]
 
     def send_comments(self, dash, did, title):
         d = self.get(dash, did, register=True)

@@ -195,7 +195,7 @@ const Docs = (() => {
               <div class="q">«${esc(x.quote.length > 140 ? x.quote.slice(0, 140) + "…" : x.quote)}»</div>
               <div class="t">${esc(x.text)}</div>
               ${x.reply ? `<div class="r">Нейросеть: ${esc(x.reply)}</div>` : ""}
-              <div class="m"><span>${{ open: "новый", sent: "у нейросети", done: "отработан" }[x.status]}</span>
+              <div class="m"><span>${{ open: "новый", sent: "отправлен, ждёт ответа", done: "отработан" }[x.status]}</span>
                 <button class="x-btn" title="Удалить" onclick="event.stopPropagation(); Docs.delComment('${x.id}')">×</button></div>
             </div>`).join("") : `<p class="muted small">Комментариев нет</p>`}</div>
         </aside>
