@@ -41,6 +41,12 @@ def is_russian(text: str) -> bool:
 
 
 def title_of(text: str) -> str:
+    fm = re.match(r"---\n(.*?)\n---", text, re.S)
+    if fm:
+        m = re.search(r'^title:\s*["\']?(.*?)["\']?\s*$', fm.group(1), re.M)
+        if m:
+            return m.group(1)[:200]
+        text = text[fm.end():]
     for line in text.splitlines():
         line = line.strip()
         if line and not line.startswith(("---", "<!--", "![", ">", "|")):
@@ -66,6 +72,10 @@ def main_file(path: Path):
 def pair_paths(path: Path):
     """(ru, en) paths for an article file; the missing one is where its translation should go."""
     name = path.name
+    if path.parent.name == "en" and (path.parent.parent / name).exists():  # en/article.md next to article.md
+        return path.parent.parent / name, path
+    if (path.parent / "en" / name).exists():
+        return path, path.parent / "en" / name
     text = path.read_text(errors="replace") if path.exists() else ""
     if name.endswith(".ru.md"):
         base = name[:-6]
