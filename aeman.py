@@ -5,6 +5,7 @@ file per card with YAML front matter. The dashboard keeps a shallow clone,
 pulls it every few minutes through the `gh` credentials and lists the tasks
 assigned to the user that are in work and not finished.
 """
+import json
 import os
 import re
 import subprocess
@@ -127,3 +128,92 @@ class Aeman:
                 with self.lock:
                     self.error = str(exc)[:300]
             time.sleep(PULL_INTERVAL)
+
+
+class AemanWriter:
+    """Marks cards done through a local aeman replica (`aeman mcp`), so the change goes through
+    aeman's own board service (done date, review hand-back, recurring cards) and lands as a commit
+    that the hosted aeman fetches like any other replica's. The replica signs in as whoever `gh`
+    is signed in with."""
+
+    def __init__(self, data_dir: Path, binary: Path):
+        self.binary = binary
+        self.dir = data_dir / "aeman-mcp"
+        self.proc = None
+        self.seq = 0
+        self.lock = threading.Lock()
+
+    def available(self):
+        return self.binary.is_file() and os.access(self.binary, os.X_OK)
+
+    def _rpc(self, method, params=None, notify=False, timeout=180):
+        msg = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            msg["params"] = params
+        if not notify:
+            self.seq += 1
+            msg["id"] = self.seq
+        self.proc.stdin.write(json.dumps(msg) + "\n")
+        self.proc.stdin.flush()
+        if notify:
+            return None
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            line = self.proc.stdout.readline()
+            if not line:
+                raise RuntimeError("aeman mcp завершился")
+            try:
+                reply = json.loads(line)
+            except ValueError:
+                continue
+            if reply.get("id") == msg["id"]:
+                if "error" in reply:
+                    raise RuntimeError(reply["error"].get("message", "ошибка aeman"))
+                return reply.get("result")
+        raise RuntimeError("aeman не ответил вовремя")
+
+    def _ensure(self):
+        if self.proc and self.proc.poll() is None:
+            return
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.proc = subprocess.Popen(
+            [str(self.binary), "mcp", "--repo", f"board=https://github.com/{REPO}.git",
+             "--data", str(self.dir / "data")],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(self.dir / "mcp.log", "ab"),
+            text=True, bufsize=1)
+        self.seq = 0
+        self._rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                 "clientInfo": {"name": "claude-dashboard", "version": "1"}})
+        self._rpc("notifications/initialized", notify=True)
+
+    def start(self):
+        """Open the replica in the background: its first clone takes up to two minutes."""
+        def run():
+            with self.lock:
+                try:
+                    self._ensure()
+                except Exception as exc:
+                    print("aeman replica failed to start:", exc, flush=True)
+        if self.available():
+            threading.Thread(target=run, daemon=True).start()
+
+    def call(self, tool, args):
+        with self.lock:
+            try:
+                self._ensure()
+                result = self._rpc("tools/call", {"name": tool, "arguments": args})
+            except Exception:
+                if self.proc:
+                    self.proc.kill()
+                self.proc = None
+                raise
+        if result and result.get("isError"):
+            text = " ".join(c.get("text", "") for c in result.get("content", []) if c.get("type") == "text")
+            raise RuntimeError(text.strip()[:300] or "aeman отказал")
+        return result
+
+    def done(self, uid):
+        return self.call("update_card", {"uid": uid, "stage": "done"})
+
+    def reopen(self, uid):
+        return self.call("reopen_card", {"uid": uid})

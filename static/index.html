@@ -331,6 +331,7 @@ mark.cm.sent { background: #f8d6c4; box-shadow: inset 0 -2px 0 var(--accent); }
 }
 .x-btn { border: 0; background: transparent; color: var(--ink-3); font-size: 16px; line-height: 1; padding: 0 2px; cursor: pointer; opacity: .55; }
 .x-btn:hover { opacity: 1; color: var(--ink); }
+.task-done { margin: 0 6px 0 0; cursor: pointer; accent-color: var(--ok); flex: none; }
 .task summary { grid-template-columns: 1fr auto auto; }
 .task .x-btn { grid-row: 1 / span 2; grid-column: 4; }
 .task .x-btn.pin { grid-column: 3; }
@@ -530,6 +531,7 @@ function aemanBlock() {
     if (!items.length) return "";
     return `<div class="zone zone-${z.id || "none"}"><h3><i></i>${esc(z.label)} <span>${items.length} · ${ZONE_HINT[z.id]}</span></h3>
       ${items.map(t => `<details class="task ${t.late ? "late" : ""} ${t.hidden ? "is-hidden" : ""}" ${S.openTasks.has(t.id) ? "open" : ""} ontoggle="this.open ? S.openTasks.add('${t.id}') : S.openTasks.delete('${t.id}')"><summary>
+        <input type="checkbox" class="task-done" title="Выполнено — отметить и в aeman" onclick="event.stopPropagation(); aemanDone('${t.id}', this)">
         <span class="tt">${esc(t.title)}</span>
         <span class="tm">${[t.epic, t.team, t.day ? (t.late ? "висит с " : "на доске с ") + dayLabel(t.day) : ""].filter(Boolean).map(esc).join(" · ")}</span>
         ${t.progress ? `<span class="tp" title="Готово на ${t.progress}%"><i style="width:${t.progress}%"></i></span>` : ""}
@@ -654,7 +656,15 @@ async function addOwn(f) {
   S.focus = (await api("/api/focus/add", { type: "own", text })).focus; render();
   setTimeout(() => { const i = document.querySelector(".focus .addrow input"); if (i) i.focus(); }, 0);
 }
-async function focusDone(id, done) { S.focus = (await api("/api/focus/done", { id, done })).focus; render(); }
+async function focusDone(id, done) {
+  const f = S.focus.find(x => x.id === id);
+  if (f && f.type === "aeman" && !f.gone) {  // done in focus means done in aeman too
+    const r = await api("/api/aeman/done", { id: f.ref, done }).catch(e => ({ ok: false, error: e.message }));
+    if (!r.ok) { toast("aeman не отметил: " + r.error); render(); return; }
+    if (S.aeman) S.aeman.tasks = S.aeman.tasks.filter(t => t.id !== f.ref || !done);
+  }
+  S.focus = (await api("/api/focus/done", { id, done })).focus; render();
+}
 async function focusRemove(id) { S.focus = (await api("/api/focus/remove", { id })).focus; render(); }
 let dragId = null;
 document.addEventListener("dragstart", e => { const li = e.target.closest?.(".focus-list li"); if (li) { dragId = li.dataset.id; li.classList.add("dragging"); } });
@@ -667,6 +677,16 @@ document.addEventListener("drop", async e => {
   order.splice(order.indexOf(li.dataset.id), 0, dragId); dragId = null;
   S.focus = (await api("/api/focus/move", { order })).focus; render();
 });
+async function aemanDone(id, box) {
+  box.disabled = true;
+  toast("Отмечаю в aeman…");
+  try {
+    const r = await api("/api/aeman/done", { id, done: true });
+    if (!r.ok) throw new Error(r.error);
+    S.aeman.tasks = S.aeman.tasks.filter(t => t.id !== id);
+    render(); toast("Готово: задача отмечена выполненной в aeman");
+  } catch (e) { box.checked = false; box.disabled = false; toast("Не отметилось: " + e.message); }
+}
 async function hideTask(id, hidden) {
   await api("/api/aeman/hide", { key: id, hidden });
   const t = S.aeman.tasks.find(x => x.id === id); if (t) t.hidden = hidden;
@@ -874,12 +894,20 @@ async function startChat() {
   const data = await api(`/api/projects/${p.id}/chat/sessions`);
   C.sessions = data.sessions;
   if (!C.sid || !C.sessions.some(s => s.id === C.sid) || C.pid !== p.id) {
-    // default: this project's own panel chat, then a terminal session of the project, else a new chat
+    // The conversation you were in last time, then this project's own panel chat,
+    // then a terminal session of the project, else a new chat.
+    const saved = localStorage.getItem("chat:" + p.id);
     const live = C.sessions.find(s => s.live);
-    C.sid = p.chat_session || (live ? live.id : "");
+    C.sid = saved !== null && (saved === "" || C.sessions.some(s => s.id === saved)) ? saved
+      : p.chat_session || (live ? live.id : "");
   }
   C.pid = p.id; C.offset = -1; C.messages = [];
   renderChat(true);
+  const box = $("#chatText");
+  if (box) {  // a draft survives closing the card
+    box.value = localStorage.getItem("draft:" + p.id) || "";
+    box.oninput = () => localStorage.setItem("draft:" + p.id, box.value);
+  }
   await pollChat();
   C.timer = setInterval(pollChat, 1500);
 }
@@ -891,7 +919,7 @@ async function markRead() {
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden && S.detail && S.view === "chat") markRead(); });
 function stopChat() { clearInterval(C.timer); C.timer = null; }
-function pickSession(v) { C.sid = v; C.offset = -1; C.messages = []; renderChat(true); pollChat(); }
+function pickSession(v) { C.sid = v; localStorage.setItem("chat:" + C.pid, v); C.offset = -1; C.messages = []; renderChat(true); pollChat(); }
 
 async function pollChat() {
   if (!C.sid || !S.detail || S.view !== "chat") { renderChat(); return; }
@@ -899,7 +927,7 @@ async function pollChat() {
     const r = await api(`/api/sessions/${C.sid}/log?after=${C.offset}`);
     const fresh = C.offset < 0;
     if (fresh) C.messages = r.messages; else C.messages.push(...r.messages);
-    C.offset = r.offset; C.busy = r.busy; C.truncated = r.truncated || C.truncated && !fresh;
+    C.offset = r.offset; C.busy = r.busy; C.queued = r.queued || 0; C.truncated = r.truncated || C.truncated && !fresh;
     if (r.messages.length || fresh) renderChat(); else renderStatus();
     if (fresh || r.messages.some(m => m.role === "assistant")) markRead();
   } catch (e) { /* keep polling */ }
@@ -908,7 +936,7 @@ async function pollChat() {
 function renderStatus() {
   const s = C.sessions.find(x => x.id === C.sid);
   const st = $("#chatStatus"); if (!st) return;
-  st.innerHTML = C.busy ? `<span class="dot"></span> Claude работает…` : (s && s.live ? "Сессия открыта в терминале — сообщение будет набрано в её вкладке" : C.sid ? "Ответ придёт сюда" : "");
+  st.innerHTML = C.busy ? `<span class="dot"></span> Claude работает…${C.queued ? ` · в очереди: ${C.queued}` : ""}` : (s && s.live ? "Сессия открыта в терминале — сообщение будет набрано в её вкладке" : C.sid ? "Ответ придёт сюда" : "");
   const hint = $("#chatHint");
   if (hint) hint.textContent = s && s.live
     ? "Это живая сессия из Terminal: вы видите её переписку, а ваше сообщение набирается в её вкладке. Если Claude там спросит разрешение — ответьте в терминале."
@@ -968,7 +996,8 @@ async function sendChat() {
   try {
     const r = await api(`/api/projects/${S.detail.id}/chat`, { session: C.sid || null, text });
     if (!r.ok) throw new Error(r.error);
-    box.value = "";
+    box.value = ""; localStorage.removeItem("draft:" + S.detail.id);
+    localStorage.setItem("chat:" + S.detail.id, r.session);
     if (!C.sid || C.sid !== r.session) {
       C.sid = r.session; C.offset = -1; C.messages = [];
       const data = await api(`/api/projects/${S.detail.id}/chat/sessions`); C.sessions = data.sessions;
@@ -976,6 +1005,7 @@ async function sendChat() {
     }
     C.busy = true; renderStatus();
     if (r.via === "terminal") toast("Набрал сообщение во вкладке терминала");
+    if (r.via === "queued") { C.queued = r.queued; toast("Claude ещё отвечает на прошлое сообщение — это уйдёт сразу следом"); }
   } catch (e) { toast("Не отправилось: " + e.message); }
   finally { C.sending = false; const b = $("#chatSend"); if (b) b.disabled = false; }
 }

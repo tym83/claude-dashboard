@@ -125,7 +125,7 @@ class State:
         self.lock = threading.Lock()
         self.data = load_json(path, {})
         self.data.setdefault("focus", [])
-        for key in ("checked", "snoozed", "manual", "links", "launched", "hidden", "chat", "session_project", "chat_read", "area", "article_status", "hidden_tasks", "hidden_articles"):
+        for key in ("checked", "snoozed", "manual", "links", "launched", "hidden", "chat", "session_project", "chat_read", "area", "article_status", "hidden_tasks", "hidden_articles", "aeman_done"):
             self.data.setdefault(key, {})
 
     def update(self, fn):
@@ -682,6 +682,8 @@ class Dashboard:
         self.scanned_at = 0
         self.devices = remote.Devices(self.state)
         self.aeman = aeman.Aeman(DATA_DIR, os.environ.get("CLAUDE_DASH_AEMAN_USER", "tym83"))
+        self.aeman_writer = aeman.AemanWriter(DATA_DIR, Path(os.environ.get(
+            "CLAUDE_DASH_AEMAN_BIN", DATA_DIR / "bin" / "aeman")))
         self.events = remote.Events()
         self.listener = None
         self.answers = {}  # transcript path -> (mtime, time of the last Claude answer)
@@ -1032,6 +1034,25 @@ class Dashboard:
                             "status": overrides.get(key) or article_status(i["text"], i["kind"])})
         return out
 
+    def aeman_done(self, uid, done):
+        """Mark an aeman card done (or reopen it) through the local aeman replica."""
+        if not self.aeman_writer.available():
+            return {"ok": False, "error": "нет локального aeman: положите бинарник в ~/.claude-dashboard/bin/aeman"}
+        try:
+            self.aeman_writer.done(uid) if done else self.aeman_writer.reopen(uid)
+        except Exception as exc:
+            return {"ok": False, "error": f"aeman: {exc}"}
+
+        def apply(d):
+            if done:
+                d["aeman_done"][uid] = now()
+            else:
+                d["aeman_done"].pop(uid, None)
+        self.state.update(apply)
+        # The replica pushes within seconds; pull the board after that so the list catches up.
+        threading.Timer(25, self.aeman.refresh).start()
+        return {"ok": True}
+
     def focus(self):
         """Today's focus list with fresh titles from the projects, articles and aeman."""
         with self.state.lock:
@@ -1242,6 +1263,7 @@ class Dashboard:
         with self.lock:
             live = self.live.get(sid)
         log["busy"] = self.runner.busy(sid) or bool(live and live.get("status") == "busy")
+        log["queued"] = self.runner.queued(sid)
         return log
 
     def chat_send(self, pid, sid, text):
@@ -1254,8 +1276,9 @@ class Dashboard:
             # The scan is up to 90 s old: a session opened since then must not get a second,
             # background copy of itself.
             live = Sessions.running().get(sid)
-        if sid and not live and sid in headless_sessions():
-            return {"ok": False, "error": "эта сессия сейчас работает в фоне; дождитесь, пока она закончит"}
+        if sid and not live and not self.runner.busy(sid) and sid in headless_sessions():
+            # A background run the panel did not start (another tool resumed this session).
+            return {"ok": False, "error": "эта сессия сейчас работает в фоне вне панели; дождитесь, пока она закончит"}
         if live:
             ok = type_into_tty(live["tty"], text)
             return {"ok": ok, "session": sid, "via": "terminal",
@@ -1271,8 +1294,9 @@ class Dashboard:
                    + (f" Роадмап: {card['backlog_file']}." if card.get("backlog_file") else "")
                    + " Отвечай по этому проекту; ответ увидят в браузере, поэтому пиши обычным текстом с Markdown.")
         done = lambda s=sid, p=pid: self.note_answer(s, p)
-        if not self.runner.send(sid, text, new, context, f"Панель: {card['title'][:50]}", on_done=done):
-            return {"ok": False, "error": "Claude ещё отвечает на прошлое сообщение"}
+        res = self.runner.send(sid, text, new, context, f"Панель: {card['title'][:50]}", on_done=done)
+        if res == "queued":
+            return {"ok": True, "session": sid, "via": "queued", "queued": self.runner.queued(sid)}
         return {"ok": True, "session": sid, "via": "headless"}
 
     def add_link(self, pid, label, url):
@@ -1442,6 +1466,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/aeman":
             snap = DASH.aeman.snapshot()
             hidden = DASH.state.data["hidden_tasks"]
+            # Marked done from the panel and not yet gone from the pulled board: keep them off the list.
+            done = {k for k, t in DASH.state.data["aeman_done"].items() if now() - t < 3600}
+            snap["tasks"] = [t for t in snap["tasks"] if t["id"] not in done]
             snap["tasks"] = [dict(t, hidden=t["id"] in hidden) for t in snap["tasks"]]
             return self.send(200, snap)
         if path == "/api/events":
@@ -1510,6 +1537,11 @@ class Handler(BaseHTTPRequestHandler):
                 order = [str(x) for x in body.get("order", [])]
                 DASH.state.update(lambda d: d["focus"].sort(key=lambda i: order.index(i["id"]) if i["id"] in order else 999))
             return self.send(200, {"focus": DASH.focus()})
+        if path == "/api/aeman/done":
+            uid = str(body.get("id", ""))
+            if not re.fullmatch(r"[0-9A-Z]{26}", uid):
+                return self.send(400, {"error": "bad id"})
+            return self.send(200, DASH.aeman_done(uid, bool(body.get("done", True))))
         if path in ("/api/aeman/hide", "/api/articles/hide"):
             key = str(body.get("key", ""))
             if not re.fullmatch(r"[\w:-]{6,120}", key):
@@ -1628,6 +1660,7 @@ def main():
     DASH.scan()
     threading.Thread(target=background, daemon=True).start()
     threading.Thread(target=DASH.aeman.loop, daemon=True).start()
+    DASH.aeman_writer.start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"Claude dashboard: http://{HOST}:{PORT}", flush=True)
     DASH.listener = remote.Listener(lambda ip, port: ThreadingHTTPServer((ip, port), Handler), PORT)
