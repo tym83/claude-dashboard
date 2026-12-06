@@ -86,6 +86,7 @@ class Runner:
         self.home = home
         self.log_dir = log_dir
         self.procs = {}
+        self.pending = {}  # sid -> messages typed while Claude was still answering
         self.lock = threading.Lock()
 
     def busy(self, sid: str) -> bool:
@@ -93,9 +94,21 @@ class Runner:
             proc = self.procs.get(sid)
             return bool(proc and proc.poll() is None)
 
+    def queued(self, sid: str) -> int:
+        with self.lock:
+            return len(self.pending.get(sid, []))
+
     def send(self, sid: str, text: str, new: bool, system_prompt: str = "", name: str = "", on_done=None):
-        if self.busy(sid):
-            return False
+        """Start a turn, or queue the message when Claude is still answering: it goes out
+        as the next turn of the same session as soon as the current one ends."""
+        with self.lock:
+            proc = self.procs.get(sid)
+            if proc and proc.poll() is None:
+                self.pending.setdefault(sid, []).append((text, on_done))
+                return "queued"
+        return self._start(sid, text, new, system_prompt, name, on_done)
+
+    def _start(self, sid, text, new, system_prompt="", name="", on_done=None):
         cmd = ["claude", "-p", text, "--permission-mode", "auto", "--output-format", "stream-json", "--verbose"]
         if new:
             cmd += ["--session-id", sid]
@@ -119,6 +132,11 @@ class Runner:
                     on_done()
                 except Exception as exc:  # a failed notification must not break the chat
                     print("chat on_done failed:", exc, flush=True)
+            with self.lock:
+                queue = self.pending.pop(sid, [])
+            if queue:
+                text = "\n\n".join(t for t, _ in queue)
+                self._start(sid, text, False, on_done=queue[-1][1])
 
         threading.Thread(target=wait, daemon=True).start()
         return True
