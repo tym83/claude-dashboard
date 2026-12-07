@@ -1077,6 +1077,14 @@ class Dashboard:
                 else:
                     i["gone"] = True  # published or removed from the roadmap
                     i["project"] = i["ref"].split(":")[0]
+            elif i["type"] == "doc":
+                d = self.docs.get(self, i["ref"])
+                if d and not d.get("hidden"):
+                    sm = self.docs.summary(self, d)
+                    i["text"], i["project"] = sm["title"], sm["project"]
+                    i["meta"] = " · ".join([sm["project_title"], docs.STAGES.get(sm["stage"], "").lower()])
+                else:
+                    i["gone"] = True
             elif i["type"] == "aeman":
                 t = tasks.get(i["ref"])
                 if t:
@@ -1441,7 +1449,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/docs":
             items = [DASH.docs.summary(DASH, d) for d in DASH.docs.all(DASH).values() if not d.get("hidden")]
             items.sort(key=lambda d: -(d["mtime"] or 0))
-            return self.send(200, {"docs": items, "sites": docs.SITES, "stages": docs.STAGES,
+            return self.send(200, {"docs": items, "sites": docs.SITES, "stages": docs.STAGES, "home": str(Path.home()),
                                    "projects": [{"id": p["id"], "title": p["title"]} for p in DASH.cards() if not p["closed"]]})
         m = re.fullmatch(r"/api/doc/(\w+)(/file)?", path)
         if m:
@@ -1522,7 +1530,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, {"error": "not found"})
         if path == "/api/focus/add":
             kind, ref, text = body.get("type"), str(body.get("ref", "")), str(body.get("text", "")).strip()
-            if kind not in ("project", "article", "aeman", "own") or (kind == "own" and not text) \
+            if kind not in ("project", "article", "aeman", "own", "doc") or (kind == "own" and not text) \
                     or (kind != "own" and not re.fullmatch(r"[\w:-]{3,120}", ref)):
                 return self.send(400, {"error": "bad request"})
             DASH.focus_add(kind, ref, text)

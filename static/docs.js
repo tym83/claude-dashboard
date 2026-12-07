@@ -9,7 +9,7 @@ const Docs = (() => {
 
   async function loadList() {
     const r = await api("/api/docs");
-    D.list = r.docs; D.sites = r.sites; D.stages = r.stages; D.projects = r.projects;
+    D.list = r.docs; D.sites = r.sites; D.stages = r.stages; D.projects = r.projects; D.home = r.home;
   }
 
   /* ---------------- list ---------------- */
@@ -30,23 +30,34 @@ const Docs = (() => {
     const counts = {}; D.list.forEach(d => counts[d.stage] = (counts[d.stage] || 0) + 1);
     const chips = [["", "Все", D.list.length], ...STAGE_ORDER.map(s => [s, D.stages[s], counts[s] || 0])]
       .map(([s, l, n]) => `<button class="${D.stageFilter === s ? "on" : ""}" onclick="Docs.filter('${s}')">${esc(l)} <span>${n}</span></button>`).join("");
-    const cards = items.map(d => {
+    const home = D.home || "";
+    const short = f => f ? (home && f.startsWith(home) ? "~" + f.slice(home.length) : f) : "";
+    const card = d => {
       const open = d.comments.filter(c => c.status === "open").length;
+      const starred = inFocus("doc", d.id) || (d.item && inFocus("article", d.item));
+      const paths = [d.ru.path && (d.ru.exists ? d.ru.path : null), d.en.path && (d.en.exists ? d.en.path : null)].filter(Boolean);
       return `<div class="dk-card st-${d.stage}" onclick="Docs.open('${d.id}')">
         <div class="dk-top"><span class="dk-stage">${esc(D.stages[d.stage])}</span>
-          <button class="x-btn" title="Убрать с панели" onclick="event.stopPropagation(); Docs.hide('${d.id}')">×</button></div>
+          <span class="dk-btns"><button class="x-btn pin ${starred ? "on" : ""}" title="В фокус сегодня" onclick="event.stopPropagation(); Docs.star('${d.id}')">${starred ? "★" : "☆"}</button>
+          <button class="x-btn" title="Убрать с панели" onclick="event.stopPropagation(); Docs.hide('${d.id}')">×</button></span></div>
         <div class="dk-title">${esc(d.title)}</div>
         ${d.ru.title && d.en.title ? `<div class="dk-sub">${esc(d.en.title)}</div>` : ""}
-        <div class="dk-proj">${esc(d.project_title)}</div>
+        <div class="dk-proj"><a href="#" title="Открыть карточку проекта" onclick="event.preventDefault(); event.stopPropagation(); openDetail('${d.project}')">${esc(d.project_title)}</a>${d.mtime ? " · правка " + date(d.mtime) : ""}</div>
+        ${d.note && d.note !== d.title ? `<div class="dk-note" title="Пункт роадмапа">${md(d.note)}</div>` : ""}
+        ${paths.length ? paths.map(f => `<div class="dk-path" title="${esc(f)}">${esc(short(f))}</div>`).join("") : `<div class="dk-path muted">файла пока нет</div>`}
         <div class="dk-icons">${icons(d)}${open ? `<span class="dk-cmt" title="Новые комментарии">💬 ${open}</span>` : ""}</div>
       </div>`;
-    }).join("");
+    };
+    const live = items.filter(d => d.stage !== "published").sort((a, b) => STAGE_ORDER.indexOf(b.stage) - STAGE_ORDER.indexOf(a.stage) || b.mtime - a.mtime);
+    const done = items.filter(d => d.stage === "published").sort((a, b) => b.mtime - a.mtime);
     root().innerHTML = `<section class="docs-list">
       <div class="dk-bar"><div class="seg dk-stages">${chips}</div>
         <input type="search" placeholder="Поиск по статьям" value="${esc(D.q)}" oninput="Docs.search(this.value)">
         <button class="btn" onclick="Docs.addForm()">Добавить статью</button></div>
       <div id="dkAdd"></div>
-      <div class="dk-grid">${cards || `<p class="muted">Статей нет</p>`}</div></section>`;
+      ${D.stageFilter !== "published" ? `<div class="dk-grid">${live.map(card).join("") || `<p class="muted">Статей в работе нет</p>`}</div>` : ""}
+      ${done.length ? `<h2 class="area-title dk-pubhead">Опубликованные <span>${done.length}</span></h2><div class="dk-grid">${done.map(card).join("")}</div>` : ""}
+      </section>`;
   }
 
   /* ---------------- markdown blocks ---------------- */
@@ -381,6 +392,13 @@ const Docs = (() => {
     lang(l) { flush(); D.lang = l; D.dirty = false; renderEditor(); },
     filter(s) { D.stageFilter = s; renderList(); },
     search(q) { D.q = q; renderList(); const i = $(".docs-list input[type=search]"); i.focus(); i.setSelectionRange(q.length, q.length); },
+    async star(id) {
+      const d = D.list.find(x => x.id === id); if (!d) return;
+      const f = S.focus.find(x => (x.type === "doc" && x.ref === id) || (d.item && x.type === "article" && x.ref === d.item));
+      if (f) { S.focus = (await api("/api/focus/remove", { id: f.id })).focus; toast("Убрано из фокуса"); }
+      else { S.focus = (await api("/api/focus/add", { type: "doc", ref: id, text: d.title })).focus; toast("Добавлено в фокус сегодня"); }
+      renderList();
+    },
     async hide(id) { await api(`/api/doc/${id}/hide`, {}); await loadList(); renderList(); },
     chat() { if (D.doc) openDetail(D.doc.project, "chat"); },
     addForm() {

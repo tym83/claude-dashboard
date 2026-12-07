@@ -256,6 +256,11 @@ body[data-page=aeman] .projects-only, body[data-page=docs] .projects-only, body[
 .dk-title { font-weight: 600; font-size: 15px; line-height: 1.3; }
 .dk-sub { color: var(--ink-2); font-size: 12px; }
 .dk-proj { color: var(--ink-3); font-size: 12px; }
+.dk-proj a { color: inherit; }
+.dk-btns { display: flex; gap: 2px; }
+.dk-note { color: var(--ink-2); font-size: 12px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.dk-path { font: 11px/1.4 "SF Mono", Menlo, monospace; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dk-pubhead { margin-top: 28px; }
 .dk-icons { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; margin-top: 3px; }
 .dk-lang, .dk-site { font-size: 10px; font-weight: 700; border: 1px solid var(--line); color: var(--ink-3); border-radius: 6px; padding: 1px 5px; text-decoration: none; min-width: 20px; text-align: center; }
 .dk-lang.on { color: var(--ink); border-color: var(--ink-3); }
@@ -399,7 +404,6 @@ body.remote .local-only { display: none !important; }
   <div class="summary projects-only" id="summary"></div>
   <div class="controls">
     <div class="seg projects-only" id="blocks" title="Какие блоки показывать">
-      <button data-b="articles">Статьи</button>
       <button data-b="code">Код</button>
       <button data-b="biz">Бизнес и медиа</button>
     </div>
@@ -431,7 +435,7 @@ body.remote .local-only { display: none !important; }
 <script>
 const AREAS = { code: "Код: дистрибутивы, продукты, инженерия", biz: "Бизнес, клиенты, медиа и обучение" };
 const S = { page: localStorage.getItem("page") || "projects", showHidden: { aeman: false, articles: false },
-  blocks: JSON.parse(localStorage.getItem("blocks") || '["articles","code","biz"]').filter(b => b !== "aeman"), aeman: null, articles: null, focus: [], limits: null, openTasks: new Set(), projects: [], filter: "active", sort: "attention", q: "", detail: null, tab: "open", showAllDone: false, staleDays: 14, view: "overview" };
+  blocks: JSON.parse(localStorage.getItem("blocks") || '["code","biz"]').filter(b => b === "code" || b === "biz"), aeman: null, articles: null, focus: [], limits: null, openTasks: new Set(), projects: [], filter: "active", sort: "attention", q: "", detail: null, tab: "open", showAllDone: false, staleDays: 14, view: "overview" };
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const md = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
@@ -501,7 +505,7 @@ function render() {
     <span>Скрытых: <b>${S.projects.length - shown.length}</b></span>`;
   const list = visible();
   document.body.dataset.page = S.page;
-  $("#q").placeholder = S.page === "aeman" ? "Поиск по задачам" : "Поиск по проектам и статьям";
+  $("#q").placeholder = S.page === "aeman" ? "Поиск по задачам" : "Поиск по проектам";
   [...$("#pages").children].forEach(b => b.classList.toggle("on", b.dataset.p === S.page));
   $("#aemanCount").textContent = S.aeman ? S.aeman.tasks.filter(t => !t.hidden).length : "";
   if (S.page === "aeman") { $("#main").innerHTML = limitsBlock() + focusBlock() + aemanBlock(); return; }
@@ -509,7 +513,6 @@ function render() {
   if (!S.blocks.length) S.blocks = ["code"];
   [...$("#blocks").children].forEach(b => b.classList.toggle("on", S.blocks.includes(b.dataset.b)));
   const blocks = [];
-  if (S.blocks.includes("articles")) blocks.push(articlesBlock());
   for (const a of ["code", "biz"]) {
     if (!S.blocks.includes(a)) continue;
     const part = list.filter(p => p.area === a);
@@ -549,45 +552,6 @@ function dayLabel(iso) {
   const d = new Date(iso + "T12:00");
   return d.toLocaleDateString("ru-RU", { day: "numeric", month: "short", ...(d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}) });
 }
-const ART = [["ready", "Готовы к публикации"], ["work", "В работе"], ["planned", "Запланированы"]];
-function articlesBlock() {
-  const all = S.articles;
-  const hiddenN = all ? all.filter(a => a.hidden).length : 0;
-  const head = `<h2 class="area-title">Статьи и лонгриды <span>${all ? all.length - hiddenN : ""}</span>
-    ${hiddenN ? `<button class="btn small" onclick="S.showHidden.articles = !S.showHidden.articles; render()">${S.showHidden.articles ? "Спрятать убранные" : "Убранные с панели: " + hiddenN}</button>` : ""}</h2>`;
-  if (!all) return `<section class="area">${head}<div class="empty">Собираю статьи из роадмапов…</div></section>`;
-  const q = S.q.trim().toLowerCase();
-  const list = all.filter(a => (S.showHidden.articles || !a.hidden) && (!q || (a.text + " " + a.project_title).toLowerCase().includes(q)));
-  const cols = ART.map(([st, label]) => {
-    const items = list.filter(a => a.status === st);
-    return `<div class="zone art-${st}"><h3><i></i>${label} <span>${items.length}</span></h3>
-      ${items.map(a => `<div class="art ${a.hidden ? "is-hidden" : ""}">
-        <input type="checkbox" title="Опубликована — отметить в роадмапе проекта" onchange="articleDone('${a.project}', '${a.item}', this)">
-        <div class="t">${(() => { const [h, r] = splitTitle(a.text);
-            return `<div class="tx">${md(h)}</div>${r ? `<div class="tr" title="${esc(r)}">${md(r)}</div>` : ""}`; })()}
-          <div class="tm"><a href="#${a.project}" onclick="event.preventDefault(); openDetail('${a.project}')">${esc(a.project_title)}</a>${a.part ? " · " + esc(a.part) : ""}${a.from !== "articles" ? " · из «Дальше»" : ""}
-          <select title="Состояние статьи" onchange="articleStatus('${a.project}', '${a.item}', this.value)">${ART.map(([v, l]) => `<option value="${v}" ${v === a.status ? "selected" : ""}>${l.toLowerCase()}</option>`).join("")}</select></div></div>
-        <button class="x-btn pin ${inFocus("article", a.project + ":" + a.item) ? "on" : ""}" title="В фокус сегодня" onclick="addFocus('article', '${a.project}:${a.item}', ${JSON.stringify(a.text.split(" — ")[0]).replace(/"/g, "&quot;")})">${inFocus("article", a.project + ":" + a.item) ? "★" : "☆"}</button>
-        <button class="x-btn" title="${a.hidden ? "Вернуть на панель" : "Убрать с панели (в роадмапе статья останется)"}" onclick="hideArticle('${a.project}', '${a.item}', ${!a.hidden})">${a.hidden ? "↩" : "×"}</button>
-      </div>`).join("") || `<div class="muted small" style="padding:8px 0">Нет</div>`}</div>`;
-  }).join("");
-  return `<section class="area">${head}<div class="zones arts">${cols}</div></section>`;
-}
-async function loadArticles() {
-  if (!S.blocks.includes("articles")) return;
-  try { S.articles = (await api("/api/articles")).articles; render(); } catch (e) { /* next tick */ }
-}
-async function articleStatus(pid, item, status) {
-  await api(`/api/projects/${pid}/article_status`, { item, status });
-  const a = S.articles.find(x => x.project === pid && x.item === item); if (a) a.status = status;
-  render();
-}
-async function articleDone(pid, item, box) {
-  box.disabled = true;
-  await api(`/api/projects/${pid}/check`, { item, done: true });
-  S.articles = S.articles.filter(x => !(x.project === pid && x.item === item));
-  toast("Отмечена как опубликованная в роадмапе проекта"); render(); load();
-}
 /* ---------------- limits ---------------- */
 function untilLabel(ts) {
   if (!ts) return "";
@@ -622,7 +586,7 @@ function limitsBlock() {
 async function loadLimits() { try { S.limits = await api("/api/limits"); render(); } catch (e) { /* next tick */ } }
 
 /* ---------------- focus ---------------- */
-const FOCUS_KIND = { project: "проект", article: "статья", aeman: "aeman", own: "своя" };
+const FOCUS_KIND = { project: "проект", article: "статья", doc: "статья", aeman: "aeman", own: "своя" };
 function splitTitle(text) {
   const close = text.startsWith("«") ? text.indexOf("»") : 0;
   const i = text.indexOf(" — ", Math.max(close, 0));
@@ -638,17 +602,18 @@ function focusBlock() {
       ${items.length ? `<ul class="focus-list">${items.map(f => {
         const [title, rest] = f.type === "article" ? splitTitle(f.text) : [f.text, ""];
         const old = !f.done_at && new Date(f.added * 1000).toDateString() !== today;
-        const open = f.type === "project" ? `openDetail('${f.ref}')` : f.type === "article" && f.project ? `openDetail('${f.project}')` : f.type === "aeman" ? `S.page='aeman'; localStorage.setItem('page','aeman'); S.openTasks.add('${f.ref}'); render()` : "";
+        const open = f.type === "project" ? `openDetail('${f.ref}')` : f.type === "article" && f.project ? `openDetail('${f.project}')` : f.type === "doc" ? `openDoc('${f.ref}')` : f.type === "aeman" ? `S.page='aeman'; localStorage.setItem('page','aeman'); S.openTasks.add('${f.ref}'); render()` : "";
         return `<li class="${f.done_at ? "done" : ""} ${f.gone ? "gone" : ""}" draggable="true" data-id="${f.id}">
           <input type="checkbox" ${f.done_at ? "checked" : ""} title="Сделано сегодня" onchange="focusDone('${f.id}', this.checked)">
           <span class="kind fk-${f.type} ${f.zone ? "zone-" + f.zone : ""}">${FOCUS_KIND[f.type]}</span>
           <div class="ft">${open ? `<a href="#" onclick="event.preventDefault(); ${open}">${md(title)}</a>` : md(title)}
-            ${f.meta || f.gone || old || rest ? `<div class="fm">${[f.gone ? (f.type === "article" ? "уже нет в роадмапе" : f.type === "aeman" ? "закрыта или отложена в aeman" : "проекта больше нет") : "", old ? "в фокусе с " + date(f.added) : "", f.meta ? md(f.meta) : "", rest ? md(rest) : ""].filter(Boolean).join(" · ")}</div>` : ""}</div>
+            ${f.meta || f.gone || old || rest ? `<div class="fm">${[f.gone ? (f.type === "doc" ? "статья убрана с панели" : f.type === "article" ? "уже нет в роадмапе" : f.type === "aeman" ? "закрыта или отложена в aeman" : "проекта больше нет") : "", old ? "в фокусе с " + date(f.added) : "", f.meta ? md(f.meta) : "", rest ? md(rest) : ""].filter(Boolean).join(" · ")}</div>` : ""}</div>
           <button class="x-btn" title="Убрать из фокуса" onclick="focusRemove('${f.id}')">×</button></li>`;
       }).join("")}</ul>` : `<div class="muted small">Отметьте ☆ у карточки, статьи или задачи aeman, чтобы она появилась здесь, или впишите свою задачу ниже.</div>`}
       <form class="addrow" onsubmit="event.preventDefault(); addOwn(this)"><input type="text" name="text" placeholder="Своя задача на сегодня" autocomplete="off"><button class="btn">Добавить</button></form>
     </div></section>`;
 }
+function openDoc(id) { if (S.detail) closeDetail(); S.page = "docs"; localStorage.setItem("page", "docs"); render(); Docs.open(id); window.scrollTo(0, 0); }
 async function loadFocus() { try { S.focus = (await api("/api/focus")).focus; render(); } catch (e) { /* next tick */ } }
 async function addFocus(type, ref, text) {
   if (inFocus(type, ref)) return toast("Уже в фокусе сегодня");
@@ -694,11 +659,6 @@ async function hideTask(id, hidden) {
   await api("/api/aeman/hide", { key: id, hidden });
   const t = S.aeman.tasks.find(x => x.id === id); if (t) t.hidden = hidden;
   render(); toast(hidden ? "Задача убрана с панели; вернуть — кнопкой «Убранные с панели»" : "Задача снова на панели");
-}
-async function hideArticle(pid, item, hidden) {
-  await api("/api/articles/hide", { key: pid + ":" + item, hidden });
-  const a = S.articles.find(x => x.project === pid && x.item === item); if (a) a.hidden = hidden;
-  render(); toast(hidden ? "Статья убрана с панели; вернуть — кнопкой «Убранные с панели»" : "Статья снова на панели");
 }
 async function loadAeman() {
   try { S.aeman = await api("/api/aeman"); render(); } catch (e) { /* next tick */ }
@@ -1117,7 +1077,7 @@ $("#blocks").addEventListener("click", e => {
   if (on && S.blocks.length === 1) return toast("Хотя бы один блок должен быть включён");
   S.blocks = on ? S.blocks.filter(x => x !== b.dataset.b) : [...S.blocks, b.dataset.b];
   localStorage.setItem("blocks", JSON.stringify(S.blocks));
-  render(); if (!on && b.dataset.b === "articles") loadArticles();
+  render();
 });
 $("#q").addEventListener("input", e => { S.q = e.target.value; render(); });
 $("#sort").addEventListener("change", e => { S.sort = e.target.value; render(); });
@@ -1135,9 +1095,9 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") closePhone()
 
 if (location.hash.startsWith("#doc/")) { S.page = "docs"; localStorage.setItem("page", "docs"); }
 load().then(() => { const [id, view] = location.hash.slice(1).split("/"); if (id && S.projects.some(p => p.id === id)) openDetail(id, view); });
-setInterval(() => { if (!document.hidden) { load(); loadAeman(); loadArticles(); loadFocus(); loadLimits(); } }, 60000);
+setInterval(() => { if (!document.hidden) { load(); loadAeman(); loadFocus(); loadLimits(); } }, 60000);
 loadFocus(); loadLimits();
-loadAeman(); loadArticles();
+loadAeman();
 </script>
 </body>
 </html>

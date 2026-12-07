@@ -318,7 +318,7 @@ class Docs:
     def summary(self, dash, d, with_text=False):
         self.settle(dash, d)
         proj = dash.projects.get(d["project"])
-        out = {k: d.get(k) for k in ("id", "project", "published", "note", "job", "last_job", "retake_en", "discovered", "canonical")}
+        out = {k: d.get(k) for k in ("id", "project", "item", "published", "note", "job", "last_job", "retake_en", "discovered", "canonical")}
         out["project_title"] = proj["title"] if proj else d["project"]
         out["stage"] = self.stage(dash, d)
         out["comments"] = d.get("comments", [])
