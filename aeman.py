@@ -14,7 +14,7 @@ import time
 from datetime import date
 from pathlib import Path
 
-REPO = os.environ.get("CLAUDE_DASH_AEMAN_REPO", "aenix-org/aeman-db")
+REPO = os.environ.get("CLAUDE_DASH_AEMAN_REPO", "aenix-org/aeman-db").strip()  # empty turns the aeman tab off
 PULL_INTERVAL = 300
 GIT_AUTH = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]
 # aeman's colour zones, in the order they need attention.
@@ -109,6 +109,8 @@ class Aeman:
         return tasks
 
     def refresh(self):
+        if not REPO:
+            return
         ok, err = self.pull()
         tasks = self.parse() if (self.dir / "cards").exists() else []
         with self.lock:
@@ -117,7 +119,7 @@ class Aeman:
 
     def snapshot(self):
         with self.lock:
-            return {"tasks": self.tasks, "synced_at": self.synced_at, "error": self.error,
+            return {"tasks": self.tasks, "synced_at": self.synced_at, "error": self.error, "enabled": bool(REPO),
                     "zones": [{"id": z, "label": l} for z, l in ZONES.items()]}
 
     def loop(self):
@@ -144,7 +146,7 @@ class AemanWriter:
         self.lock = threading.Lock()
 
     def available(self):
-        return self.binary.is_file() and os.access(self.binary, os.X_OK)
+        return bool(REPO) and self.binary.is_file() and os.access(self.binary, os.X_OK)
 
     def _rpc(self, method, params=None, notify=False, timeout=180):
         msg = {"jsonrpc": "2.0", "method": method}
