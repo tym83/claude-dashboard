@@ -48,12 +48,19 @@ LOCAL_SCAN_INTERVAL = 90
 GH_REFRESH_INTERVAL = 30 * 60
 APK_URL = "https://github.com/tym83/claude-dashboard-android/releases/latest/download/claude-dashboard.apk"
 
-GITHUB_OWNERS = (
+def env_list(name, default):
+    value = os.environ.get(name)
+    return tuple(x.strip() for x in value.split(",") if x.strip()) if value is not None else default
+
+
+# GitHub users and orgs whose "owner/repo" mentions in memory count as repositories.
+GITHUB_OWNERS = env_list("CLAUDE_DASH_GITHUB_OWNERS", (
     "tym83", "aenix-org", "aenix-io", "cozystack", "sankofa-media", "kuberoot-dev",
     "kvaps-lab", "tatar-ncf", "kubercom", "sncfoundation", "cncf",
-)
-# Orgs where every issue and push belongs to the user's own work; elsewhere only issues involving the user count.
-PERSONAL_OWNERS = {"tym83", "tatar-ncf", "kuberoot-dev", "sankofa-media", "kvaps-lab", "sncfoundation", "kubercom"}
+))
+# Owners where every issue and push belongs to the user's own work; elsewhere only issues involving the user count.
+PERSONAL_OWNERS = {o.lower() for o in env_list("CLAUDE_DASH_PERSONAL_OWNERS", (
+    "tym83", "tatar-ncf", "kuberoot-dev", "sankofa-media", "kvaps-lab", "sncfoundation", "kubercom"))}
 TLDS = "io|ru|black|com|org|net|eu|dev|academy|ai|kz|uz|cz|ch|app|me|site|cloud"
 ROADMAP_FILES = ("BACKLOG.md", "ROADMAP.md", "TODO.md", "PLAN.md", "HANDOFF.md", "SESSION_LOG.md")
 OPEN_HEADINGS = re.compile(r"(осталось|бэклог|backlog|todo|план|открыт|следующ|в работе|ждёт|ждет|впереди|хвост)", re.I)
@@ -232,8 +239,8 @@ def extract_repos(body: str):
     repos = []
     for m in re.finditer(r"github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)", body, re.A):
         repos.append(f"{m.group(1)}/{m.group(2)}")
-    owners = "|".join(GITHUB_OWNERS)
-    for m in re.finditer(rf"(?<![\w./-])({owners})/([A-Za-z0-9_.-]+)(?![A-Za-z0-9_.*<-])", body, re.A):
+    owners = "|".join(map(re.escape, GITHUB_OWNERS))
+    for m in [] if not owners else re.finditer(rf"(?<![\w./-])({owners})/([A-Za-z0-9_.-]+)(?![A-Za-z0-9_.*<-])", body, re.A):
         repos.append(f"{m.group(1)}/{m.group(2)}")
     clean = []
     for repo in repos:

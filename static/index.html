@@ -510,6 +510,7 @@ function render() {
   document.body.dataset.page = S.page;
   $("#q").placeholder = S.page === "aeman" ? "Поиск по задачам" : "Поиск по проектам";
   [...$("#pages").children].forEach(b => b.classList.toggle("on", b.dataset.p === S.page));
+  $("[data-p=aeman]").style.display = S.aeman && S.aeman.enabled === false ? "none" : "";
   $("#aemanCount").textContent = S.aeman ? S.aeman.tasks.filter(t => !t.hidden).length : "";
   if (S.page === "aeman") { $("#main").innerHTML = limitsBlock() + focusBlock() + aemanBlock(); return; }
   if (S.page === "docs") { if (!Docs.active() && !$(".docs-list")) Docs.render(); return; }

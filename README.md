@@ -36,6 +36,8 @@ python3 server.py                 # http://127.0.0.1:7733
 scripts/install-launchd.sh        # start it at login
 ```
 
+`install-launchd.sh` copies every `CLAUDE_DASH_*` variable exported in the shell into the login agent, so set them before running it.
+
 Requirements: macOS with Terminal.app, Python 3.11+, `git`, `gh` (signed in) and `claude`. No third-party Python packages. On the first **Открыть проект** macOS asks to allow Python to control Terminal.
 
 ## Where the data comes from
@@ -60,8 +62,10 @@ Everything the panel adds itself (snoozes, hidden projects, focus, read marks, p
 | `CLAUDE_DASH_PORT` | `7733` |
 | `CLAUDE_DASH_MEMORY` | `~/.claude/projects/<home>/memory` |
 | `CLAUDE_DASH_DATA` | `~/.claude-dashboard` |
-| `CLAUDE_DASH_AEMAN_REPO` | `aenix-org/aeman-db` |
+| `CLAUDE_DASH_AEMAN_REPO` | `aenix-org/aeman-db`; an empty value turns the aeman tab off |
 | `CLAUDE_DASH_AEMAN_USER` | `tym83` |
+| `CLAUDE_DASH_GITHUB_OWNERS` | the author's users and orgs; comma-separated GitHub owners whose `owner/repo` mentions in memory count as repositories |
+| `CLAUDE_DASH_PERSONAL_OWNERS` | the author's; owners whose every push and issue counts as your own work |
 | `CLAUDE_DASH_KIMI_PODS` | none; Kimi accounts logged in inside Kubernetes pods, one per line: `label|kubeconfig|context|namespace|selector|kimi home|uid` |
 
 Claude Code passes the rate limits only to the statusline, so the limits of Claude accounts need a statusline wrapper that saves them to `~/.claude-dashboard/limits/claude-<account>.json` and then runs your usual statusline.

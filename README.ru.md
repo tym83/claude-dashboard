@@ -36,6 +36,8 @@ python3 server.py                 # http://127.0.0.1:7733
 scripts/install-launchd.sh        # запуск при входе в систему
 ```
 
+`install-launchd.sh` переносит в агент входа все переменные `CLAUDE_DASH_*`, экспортированные в оболочке, поэтому задайте их до запуска скрипта.
+
 Нужны macOS с Terminal.app, Python 3.11 или новее, `git`, `gh` (с выполненным входом) и `claude`. Сторонние библиотеки Python не нужны. При первом нажатии «Открыть проект» macOS попросит разрешить Python управлять Terminal.
 
 ## Откуда берутся данные
@@ -60,8 +62,10 @@ scripts/install-launchd.sh        # запуск при входе в систе
 | `CLAUDE_DASH_PORT` | `7733` |
 | `CLAUDE_DASH_MEMORY` | `~/.claude/projects/<home>/memory` |
 | `CLAUDE_DASH_DATA` | `~/.claude-dashboard` |
-| `CLAUDE_DASH_AEMAN_REPO` | `aenix-org/aeman-db` |
+| `CLAUDE_DASH_AEMAN_REPO` | `aenix-org/aeman-db`; пустое значение выключает вкладку aeman |
 | `CLAUDE_DASH_AEMAN_USER` | `tym83` |
+| `CLAUDE_DASH_GITHUB_OWNERS` | пользователи и организации автора; через запятую владельцы на GitHub, упоминания `владелец/репозиторий` которых в памяти считаются репозиториями |
+| `CLAUDE_DASH_PERSONAL_OWNERS` | владельцы автора; все пуши и issues у этих владельцев считаются вашей работой |
 | `CLAUDE_DASH_KIMI_PODS` | нет; аккаунты Kimi, вошедшие внутри подов Kubernetes, по одному на строку: `метка|kubeconfig|контекст|namespace|селектор|папка kimi|uid` |
 
 Claude Code отдаёт лимиты только строке состояния, поэтому для аккаунтов Claude нужна обёртка строки состояния: она сохраняет лимиты в `~/.claude-dashboard/limits/claude-<аккаунт>.json` и запускает вашу обычную строку состояния.
