@@ -674,7 +674,8 @@ class Dashboard:
         self.github = GitHub()
         self.sessions = Sessions()
         self.summaries = Summarizer(DATA_DIR)
-        self.runner = chat.Runner(HOME, DATA_DIR / "chat-logs")
+        self.runner = chat.Runner(HOME, DATA_DIR / "chat-logs", on_answer=lambda sid, pid: self.note_answer(sid, pid),
+                                  idle_hours=float(os.environ.get("CLAUDE_DASH_CHAT_IDLE_HOURS", "8")))
         self.docs = docs.Docs(DATA_DIR)
         self.projects = {}
         self.live = {}
@@ -1141,6 +1142,9 @@ class Dashboard:
             candidates.append({"id": own, "title": "Чат с панели", "mtime": 0})
         headless = headless_sessions()
         for s in candidates:
+            # An idle background session of the panel steps aside: the terminal resumes it.
+            if self.runner.owns(s["id"]) and self.runner.stop(s["id"]):
+                continue
             if s["id"] in headless or self.runner.busy(s["id"]):
                 return {"ok": False, "busy": True,
                         "error": f"по проекту сейчас работает фоновая сессия «{(s.get('title') or 'Чат с панели')[:60]}». "
@@ -1284,7 +1288,7 @@ class Dashboard:
             # The scan is up to 90 s old: a session opened since then must not get a second,
             # background copy of itself.
             live = Sessions.running().get(sid)
-        if sid and not live and not self.runner.busy(sid) and sid in headless_sessions():
+        if sid and not live and not self.runner.owns(sid) and sid in headless_sessions():
             # A background run the panel did not start (another tool resumed this session).
             return {"ok": False, "error": "эта сессия сейчас работает в фоне вне панели; дождитесь, пока она закончит"}
         if live:
@@ -1301,8 +1305,7 @@ class Dashboard:
                    + (f" Папка проекта: {card['home']}." if card.get("home") else "")
                    + (f" Роадмап: {card['backlog_file']}." if card.get("backlog_file") else "")
                    + " Отвечай по этому проекту; ответ увидят в браузере, поэтому пиши обычным текстом с Markdown.")
-        done = lambda s=sid, p=pid: self.note_answer(s, p)
-        res = self.runner.send(sid, text, new, context, f"Панель: {card['title'][:50]}", on_done=done)
+        res = self.runner.send(sid, text, new, context, f"Панель: {card['title'][:50]}", project=pid)
         if res == "queued":
             return {"ok": True, "session": sid, "via": "queued", "queued": self.runner.queued(sid)}
         return {"ok": True, "session": sid, "via": "headless"}
