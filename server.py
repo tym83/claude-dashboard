@@ -182,7 +182,7 @@ CODE_WORDS = re.compile(r"(?<!kuber)netes|kuberoot|kubepkg|дистрибути�
 CODE_IDS = {"project_infra_tomorrow_movement"}
 
 
-ARTICLE_WORDS = re.compile(r"стать[яиюей]|лонгрид|\barticle", re.I)
+ARTICLE_WORDS = re.compile(r"стать[яиюей]|лонгрид|анонс|\barticle", re.I)
 READY_WORDS = re.compile(r"готов[аыо]?\b|ждёт публикации|ждет публикации|на вычитке|на ревью|вычитан|свёрстан|сверстан", re.I)
 WORK_WORDS = re.compile(r"черновик(?!а нет)|пишется|в работе|написан|перевод|правк|дописать|доделать|часть \d", re.I)
 
@@ -1026,15 +1026,15 @@ class Dashboard:
                 items = backlog.parse(proj["backlog"])["items"]
             except OSError:
                 continue
-            # A project with its own "Статьи" section lists every article there; elsewhere an article
-            # shows up as a next step that names one in its first words.
-            has_section = any(i["kind"] == "articles" for i in items)
+            # Articles live in the "Статьи" section, but sessions also put them in "Дальше" or "Ждёт":
+            # such a step counts when it names an article in its first words.
             overrides = self.state.data.get("article_status", {})
             for i in items:
                 if i["done"]:
                     continue
-                if i["kind"] != "articles" and (has_section or i["kind"] not in ("next", "waiting")
-                                                or not ARTICLE_WORDS.search(i["text"][:45])):
+                if i["kind"] != "articles" and (i["kind"] not in ("next", "waiting")
+                                                or not ARTICLE_WORDS.search(i["text"][:45])
+                                                or re.match(r"\W*после\b", i["text"], re.I)):
                     continue
                 key = f"{proj['id']}:{i['id']}"
                 out.append({"project": proj["id"], "project_title": proj["title"], "item": i["id"], "text": i["text"],
@@ -1457,9 +1457,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/static/docs.js":
             return self.send(200, (STATIC_DIR / "docs.js").read_bytes(), "text/javascript; charset=utf-8")
         if path == "/api/docs":
-            items = [DASH.docs.summary(DASH, d) for d in DASH.docs.all(DASH).values() if not d.get("hidden")]
+            every = DASH.docs.all(DASH).values()
+            items = [DASH.docs.summary(DASH, d) for d in every if not d.get("hidden")]
             items.sort(key=lambda d: -(d["mtime"] or 0))
-            return self.send(200, {"docs": items, "sites": docs.SITES, "stages": docs.STAGES, "home": str(Path.home()),
+            hidden = [{"id": d["id"], "title": d.get("title") or "без названия", "project": d.get("project")}
+                      for d in every if d.get("hidden")]
+            return self.send(200, {"docs": items, "hidden": hidden, "sites": docs.SITES, "stages": docs.STAGES, "home": str(Path.home()),
                                    "projects": [{"id": p["id"], "title": p["title"]} for p in DASH.cards() if not p["closed"]]})
         m = re.fullmatch(r"/api/doc/(\w+)(/file)?", path)
         if m:
@@ -1600,6 +1603,8 @@ class Handler(BaseHTTPRequestHandler):
                 D.update(DASH, did, lambda x: x.__setitem__("canonical", body.get("site") or None))
             elif action == "hide":
                 D.update(DASH, did, lambda x: x.__setitem__("hidden", True))
+            elif action == "unhide":
+                D.update(DASH, did, lambda x: x.pop("hidden", None))
             elif action == "send":
                 return self.send(200, D.send_comments(DASH, did, title))
             elif action == "translate":

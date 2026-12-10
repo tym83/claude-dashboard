@@ -9,7 +9,7 @@ const Docs = (() => {
 
   async function loadList() {
     const r = await api("/api/docs");
-    D.list = r.docs; D.sites = r.sites; D.stages = r.stages; D.projects = r.projects; D.home = r.home;
+    D.list = r.docs; D.hidden = r.hidden || []; D.sites = r.sites; D.stages = r.stages; D.projects = r.projects; D.home = r.home;
   }
 
   /* ---------------- list ---------------- */
@@ -57,6 +57,8 @@ const Docs = (() => {
       <div id="dkAdd"></div>
       ${D.stageFilter !== "published" ? `<div class="dk-grid">${live.map(card).join("") || `<p class="muted">Статей в работе нет</p>`}</div>` : ""}
       ${done.length ? `<h2 class="area-title dk-pubhead">Опубликованные <span>${done.length}</span></h2><div class="dk-grid">${done.map(card).join("")}</div>` : ""}
+      ${D.hidden.length ? `<details class="dk-hidden"><summary>Убранные с панели <span>${D.hidden.length}</span></summary>
+        ${D.hidden.map(h => `<div class="dk-hrow"><span>${esc(h.title)}</span> <button class="btn" onclick="Docs.unhide('${h.id}')">Вернуть</button></div>`).join("")}</details>` : ""}
       </section>`;
   }
 
@@ -399,7 +401,8 @@ const Docs = (() => {
       else { S.focus = (await api("/api/focus/add", { type: "doc", ref: id, text: d.title })).focus; toast("Добавлено в фокус сегодня"); }
       renderList();
     },
-    async hide(id) { await api(`/api/doc/${id}/hide`, {}); await loadList(); renderList(); },
+    async hide(id) { await api(`/api/doc/${id}/hide`, {}); await loadList(); renderList(); toast("Статья убрана. Вернуть её можно в списке «Убранные с панели» внизу"); },
+    async unhide(id) { await api(`/api/doc/${id}/unhide`, {}); await loadList(); renderList(); },
     chat() { if (D.doc) openDetail(D.doc.project, "chat"); },
     addForm() {
       $("#dkAdd").innerHTML = `<div class="dk-menu"><b>Добавить статью</b>
