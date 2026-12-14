@@ -472,7 +472,7 @@ function toast(msg) {
 
 async function load() {
   const data = await api("/api/projects");
-  S.projects = data.projects; S.staleDays = data.stale_days;
+  S.projects = data.projects; S.staleDays = data.stale_days; S.webTerminal = !!data.web_terminal;
   document.body.classList.toggle("remote", !!data.remote);
   render();
 }
@@ -1020,15 +1020,19 @@ async function setHidden(id, hidden) {
 }
 async function openProject(id, btn) {
   const label = btn.textContent; btn.disabled = true; btn.textContent = "Открываю…";
+  // The browser lets a click open a tab only right away, not after the request returns.
+  const tab = S.webTerminal ? window.open("about:blank", "_blank") : null;
   try {
     const r = await api(`/api/projects/${id}/open`, {});
     if (!r.ok) throw new Error(r.error);
-    const place = r.where === "window" ? "в новом окне Terminal" : "в новой вкладке Terminal";
-    toast(r.action === "focused" ? `Переключил на вкладку ${r.title || r.tty}`
+    if (r.url && tab) tab.location = r.url; else if (tab) tab.close();
+    const place = r.where === "tmux" ? "в веб-терминале" : r.where === "window" ? "в новом окне Terminal" : "в новой вкладке Terminal";
+    if (r.where === "tmux" && r.action === "focused") toast(`Открыл сессию «${r.title || r.tmux}» в веб-терминале`);
+    else toast(r.action === "focused" ? `Переключил на вкладку ${r.title || r.tty}`
       : r.action === "resumed" ? `Продолжил последнюю сессию проекта ${place}${r.title ? ": «" + r.title + "»" : ""}`
       : `Запустил новую сессию Claude ${place}: она соберёт сводку по проекту`);
     setTimeout(load, 4000);
-  } catch (e) { toast("Не получилось: " + e.message); }
+  } catch (e) { if (tab) tab.close(); toast("Не получилось: " + e.message); }
   finally { btn.disabled = false; btn.textContent = label; }
 }
 

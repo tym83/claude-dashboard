@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -41,11 +42,16 @@ DATA_DIR = Path(os.environ.get("CLAUDE_DASH_DATA", HOME / ".claude-dashboard"))
 STATE_FILE = DATA_DIR / "state.json"
 GH_CACHE_FILE = DATA_DIR / "github-cache.json"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-HOST = "127.0.0.1"
+HOST = os.environ.get("CLAUDE_DASH_HOST", "127.0.0.1")
 PORT = int(os.environ.get("CLAUDE_DASH_PORT", "7733"))
 STALE_SECONDS = 14 * 24 * 3600
 LOCAL_SCAN_INTERVAL = 90
 GH_REFRESH_INTERVAL = 30 * 60
+# Where Claude sessions run: Terminal.app tabs on macOS, tmux sessions elsewhere.
+TERMINAL = os.environ.get("CLAUDE_DASH_TERMINAL") or ("terminal-app" if sys.platform == "darwin" else "tmux")
+# Web terminal that attaches to a tmux session; the session name is appended to this URL.
+WEB_TERMINAL_URL = os.environ.get("CLAUDE_DASH_TERMINAL_URL", "")
+NO_TTY = ("??", "?", "")
 APK_URL = "https://github.com/tym83/claude-dashboard-android/releases/latest/download/claude-dashboard.apk"
 
 def env_list(name, default):
@@ -524,7 +530,7 @@ class Sessions:
             except OSError:
                 continue
             tty = run(["ps", "-o", "tty=", "-p", str(pid)]).strip()
-            if not tty or tty == "??":
+            if tty in NO_TTY:
                 continue
             live[sid] = {"pid": pid, "tty": "/dev/" + tty, "status": info.get("status"),
                          "name": info.get("name"), "updated": (info.get("updatedAt") or 0) / 1000}
@@ -536,7 +542,7 @@ def headless_sessions():
     found = {}
     for line in run(["ps", "-axo", "pid=,tty=,command="]).splitlines():
         parts = line.split(None, 2)
-        if len(parts) < 3 or parts[1] != "??":
+        if len(parts) < 3 or parts[1] not in NO_TTY:
             continue
         if not re.match(r"(\S*/)?claude(\s|$)", parts[2]):
             continue
@@ -547,6 +553,34 @@ def headless_sessions():
 
 
 # ---------------------------------------------------------------- terminal
+#
+# Two backends with one interface: Terminal.app through AppleScript on macOS and
+# tmux on Linux, where the dashboard runs on a server and the browser reaches the
+# sessions through a web terminal (CLAUDE_DASH_TERMINAL_URL).
+
+def tmux(*args) -> str:
+    return run(["tmux", *args], timeout=10)
+
+
+def tmux_panes():
+    """tty -> (pane id, session name) of every tmux pane."""
+    panes = {}
+    for line in tmux("list-panes", "-a", "-F", "#{pane_tty}\t#{pane_id}\t#{session_name}").splitlines():
+        tty, pane, name = (line.split("\t") + ["", ""])[:3]
+        if tty:
+            panes[tty] = (pane, name)
+    return panes
+
+
+def tmux_name(text: str) -> str:
+    """A tmux session name from a project title: tmux refuses dots and colons."""
+    name = re.sub(r"[^\w-]+", "-", text.lower()).strip("-")[:40]
+    return name or "claude"
+
+
+def terminal_url(session: str) -> str:
+    return WEB_TERMINAL_URL + urllib.parse.quote(session) if WEB_TERMINAL_URL else ""
+
 
 def applescript(script: str) -> str:
     return run(["osascript", "-e", script], timeout=15)
@@ -557,6 +591,8 @@ def as_string(text: str) -> str:
 
 
 def terminal_tabs():
+    if TERMINAL == "tmux":
+        return {tty: name for tty, (_, name) in tmux_panes().items()}
     out = applescript('''tell application "Terminal"
 set out to ""
 repeat with w in windows
@@ -574,7 +610,12 @@ end tell''')
     return tabs
 
 
-def focus_tty(tty: str) -> bool:
+def focus_tty(tty: str):
+    """Bring the session's terminal forward. With tmux there is no window to raise:
+    the tmux session name is returned, and the browser opens it in the web terminal."""
+    if TERMINAL == "tmux":
+        pane = tmux_panes().get(tty)
+        return pane[1] if pane else ""
     out = applescript(f'''tell application "Terminal"
 repeat with w in windows
 repeat with t in tabs of w
@@ -611,6 +652,14 @@ def type_into_tty(tty: str, text: str) -> bool:
     if not claude_in_front(tty):
         return False
     line = " ".join(text.split())
+    if TERMINAL == "tmux":
+        pane = tmux_panes().get(tty)
+        if not pane:
+            return False
+        tmux("send-keys", "-t", pane[0], "-l", line)
+        time.sleep(0.4)
+        tmux("send-keys", "-t", pane[0], "Enter")
+        return True
     out = applescript(f'''tell application "Terminal"
 repeat with w in windows
 repeat with t in tabs of w
@@ -627,14 +676,23 @@ return "missing"''')
     return out.strip() == "ok"
 
 
-def launch_session(command: str) -> str:
+def launch_session(command: str, name: str = "claude") -> str:
     """Run a command in a new Terminal tab; fall back to a new window, never to an existing tab.
 
     Terminal's AppleScript cannot create tabs, so a new tab means pressing ⌘T. If another
     app is frontmost at that moment the keystroke lands there, and typing into "the selected
     tab" would hit a tab that already runs Claude. So the new tab is accepted only when its
     tty did not exist before and nothing runs in it; otherwise the command gets a new window.
+    With tmux the command starts in a new detached session; its name is returned as "tmux:<name>".
     """
+    if TERMINAL == "tmux":
+        existing = set(tmux("list-sessions", "-F", "#{session_name}").split())
+        base, n = tmux_name(name), 2
+        session = base
+        while session in existing:
+            session, n = f"{base}-{n}", n + 1
+        run(["tmux", "new-session", "-d", "-s", session, "-c", str(HOME), "bash", "-lc", command + "; exec bash"])
+        return "tmux:" + session if session in tmux("list-sessions", "-F", "#{session_name}").split() else ""
     out = applescript(f'''set cmd to {as_string(command)}
 tell application "Terminal"
 activate
@@ -671,6 +729,23 @@ do script cmd
 return "window"
 end tell''')
     return out.strip()
+
+
+def launched_ok(where) -> bool:
+    return where in ("tab", "window") or str(where).startswith("tmux:")
+
+
+def launch_error() -> str:
+    return ("tmux не запустил сессию" if TERMINAL == "tmux"
+            else "Terminal не ответил (проверьте разрешение Automation)")
+
+
+def opened_in(where) -> dict:
+    """Where the session can be seen: a Terminal tab or window, or a tmux session and its web terminal."""
+    if TERMINAL == "tmux":
+        session = str(where).removeprefix("tmux:")
+        return {"where": "tmux", "tmux": session, "url": terminal_url(session)}
+    return {"where": where if where in ("tab", "window") else "tab"}
 
 
 # ---------------------------------------------------------------- model
@@ -1139,8 +1214,10 @@ class Dashboard:
             order = {s["id"]: i for i, s in enumerate(card["session_list"])}
             live.sort(key=lambda s: (s["id"] not in launched, order.get(s["id"], 99)))
             target = live[0]
-            if focus_tty(target["tty"]):
-                return {"ok": True, "action": "focused", "tty": target["tty"], "title": target.get("tab_title")}
+            focused = focus_tty(target["tty"])
+            if focused:
+                return {"ok": True, "action": "focused", "tty": target["tty"], "title": target.get("tab_title"),
+                        **opened_in(focused)}
         # One project, one thread: if Claude is answering in the background right now, a second
         # session would work on the same files in parallel and neither would know about the other.
         own = card["chat_session"]
@@ -1167,11 +1244,11 @@ class Dashboard:
         if candidates:
             target = max(candidates, key=mtime)
             command = f"cd {sh_quote(str(HOME))} && claude --resume {target['id']}"
-            where = launch_session(command)
-            if where not in ("tab", "window"):
-                return {"ok": False, "error": "Terminal не ответил (проверьте разрешение Automation)"}
-            return {"ok": True, "action": "resumed", "where": where, "session": target["id"],
-                    "title": target.get("title")}
+            where = launch_session(command, card["title"])
+            if not launched_ok(where):
+                return {"ok": False, "error": launch_error()}
+            return {"ok": True, "action": "resumed", "session": target["id"],
+                    "title": target.get("title"), **opened_in(where)}
         session_id = str(uuid.uuid4())
         prompt = (
             f"Проект «{card['title']}». Собери всю информацию по нему: memory-файл {card['file']}"
@@ -1182,11 +1259,11 @@ class Dashboard:
         )
         command = (f"cd {sh_quote(str(HOME))} && claude --session-id {session_id} "
                    f"-n {sh_quote(card['title'][:60])} {sh_quote(prompt)}")
-        where = launch_session(command)
-        if where not in ("tab", "window"):
-            return {"ok": False, "error": "Terminal не ответил (проверьте разрешение Automation)"}
+        where = launch_session(command, card["title"])
+        if not launched_ok(where):
+            return {"ok": False, "error": launch_error()}
         self.state.update(lambda d: d["launched"].setdefault(pid, []).append(session_id))
-        return {"ok": True, "action": "launched", "where": where, "session": session_id}
+        return {"ok": True, "action": "launched", "session": session_id, **opened_in(where)}
 
     def backlog_of(self, pid):
         proj = self.projects.get(pid)
@@ -1453,7 +1530,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, (STATIC_DIR / "qrcode.js").read_bytes(), "text/javascript; charset=utf-8")
         if path == "/api/projects":
             return self.send(200, {"projects": DASH.cards(), "scanned_at": DASH.scanned_at,
-                                   "stale_days": STALE_SECONDS // 86400, "remote": self.remote})
+                                   "stale_days": STALE_SECONDS // 86400, "remote": self.remote,
+                                   "web_terminal": bool(TERMINAL == "tmux" and WEB_TERMINAL_URL)})
         if path == "/static/docs.js":
             return self.send(200, (STATIC_DIR / "docs.js").read_bytes(), "text/javascript; charset=utf-8")
         if path == "/api/docs":
