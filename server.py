@@ -1718,7 +1718,7 @@ class Handler(BaseHTTPRequestHandler):
             if not d:
                 return self.send(404, {"error": "статья не найдена"})
             title = D.summary(DASH, d)["title"]
-            lang = body.get("lang") if body.get("lang") in ("ru", "en") else "ru"
+            lang = body.get("lang") if body.get("lang") in docs.LANGS else "ru"
             if action == "save":
                 return self.send(200, D.write(DASH, did, lang, str(body.get("text", "")), body.get("base"), bool(body.get("force"))))
             if action == "comment" and str(body.get("quote", "")).strip() and str(body.get("text", "")).strip():
@@ -1743,6 +1743,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, D.send_comments(DASH, did, title))
             elif action == "translate":
                 return self.send(200, D.send_translate(DASH, did, title, "ru" if body.get("to") == "ru" else "en", bool(body.get("retake"))))
+            elif action == "opennet":
+                return self.send(200, D.send_opennet(DASH, did, title))
             elif action == "draft":
                 return self.send(200, D.send_draft(DASH, did, title, str(body.get("note", ""))))
             elif action == "publish":

@@ -20,7 +20,7 @@ from pathlib import Path
 HOME = Path.home()
 SITES = {
     "habr": "Хабр", "medium": "Medium", "devto": "dev.to", "linkedin": "LinkedIn",
-    "aenix": "Блог aenix.io", "cozystack": "Блог cozystack.io", "other": "Другой ресурс",
+    "aenix": "Блог aenix.io", "cozystack": "Блог cozystack.io", "opennet": "OpenNet", "other": "Другой ресурс",
 }
 STAGES = {
     "idea": "Идея", "draft": "Черновик", "review": "Вычитка", "agent": "Правки у нейросети",
@@ -35,6 +35,31 @@ SKIP_DIRS = {"node_modules", "dist", "build", "vendor", "wt", "worktrees", "tmp"
 SCAN_DEPTH = 5
 RECENT_DAYS = 7
 NOT_ARTICLES = {"README.MD", "README.RU.MD", "DESIGN.MD", "DESIGN.RU.MD", "CLAUDE.MD", "BACKLOG.MD", "AGENTS.MD", "SESSION_LOG.MD", "HANDOFF.MD", "CHANGELOG.MD"}
+
+
+LANGS = ("ru", "en", "opennet")
+OPENNET_FORM = "https://www.opennet.ru/announce_news.shtml?cache=off"
+# How OpenNet news are written: https://wiki.opennet.ru/NewsRules, the form's own hints and published news.
+OPENNET_RULES = """Правила новости для OpenNet (https://wiki.opennet.ru/NewsRules и подсказки формы https://www.opennet.ru/announce_news.shtml):
+- Русский язык, третье лицо, нейтральный тон новостного сайта: никаких «мы», «наш», обращений к читателю, рекламы и оценок без подтверждения («лучший», «уникальный», «самый»). Автор и компания упоминаются как сторона: «компания Ænix», «разработчики проекта», «автор статьи».
+- Заголовок — одна короткая фраза до 150 знаков, по которой сразу ясна суть. Типовые формы: «Выпуск X 1.2 …», «Опубликован …», «Представлен X, …», «Проект X …», «Для X подготовлен …». Без кликбейта и вырванных фраз.
+- Первый абзац исчерпывает суть события. Первая ссылка в первом предложении ведёт на основной источник — конкретный материал, а не главную страницу. Для программного проекта в первом абзаце — ссылка на репозиторий, язык, на котором написан код, и лицензия («Код написан на языке Go и распространяется под лицензией Apache-2.0»).
+- Без воды, канцелярита, штампов и усилителей. Длинные предложения разбивать. Перечни фактов и изменений — списком, по пункту на строку, а не в одном абзаце.
+- Неочевидные термины — с английским вариантом в скобках, аббревиатуры расшифровывать. Имена команд, параметров и ресурсов — в прямых кавычках: "talosctl upgrade".
+- Объём — обычно 200–600 слов: это пересказ сути источника для новостной ленты, а не перепечатка статьи. Копипаста запрещена, принимаются только оригинальные тексты, написанные для OpenNet.
+- Разметка формы OpenNet, а не Markdown: ссылка в тексте — [[https://адрес текст ссылки]], пункт списка — строка, начинающаяся с «** », подзаголовок — строка с «++ ». Картинки не вставлять (при необходимости — просто ссылкой).
+- Если при разработке проекта применялись AI-инструменты, OpenNet пишет об этом одной фразой («При разработке применяются AI-инструменты»).
+Образец оформления — новость владельца о HeimdallOS: https://www.opennet.ru/opennews/art.shtml?num=66926"""
+
+
+def opennet_path(d):
+    """The OpenNet news text lives next to the article: <folder>/opennet.md."""
+    base = d.get("ru") or d.get("en")
+    return str(Path(base).parent / "opennet.md") if base else None
+
+
+def lang_path(d, lang):
+    return opennet_path(d) if lang == "opennet" else d.get(lang)
 
 
 def digest(text: str) -> str:
@@ -310,9 +335,9 @@ class Docs:
 
     def write(self, dash, did, lang, text, base, force=False):
         d = self.get(dash, did, register=True)
-        if not d or not d.get(lang):
+        if not d or not lang_path(d, lang):
             return {"ok": False, "error": "у статьи нет файла для этого языка"}
-        p = Path(d[lang])
+        p = Path(lang_path(d, lang))
         cur = self.read(p)
         if cur and cur["hash"] != base and not force:
             return {"ok": False, "conflict": True, "error": "файл изменился на диске", "hash": cur["hash"]}
@@ -336,9 +361,9 @@ class Docs:
     def file_path(self, dash, did, lang, rel):
         """An image or other file next to the article, never outside its project."""
         d = self.get(dash, did)
-        if not d or not d.get(lang):
+        if not d or not lang_path(d, lang):
             return None
-        base = Path(d[lang]).parent
+        base = Path(lang_path(d, lang)).parent
         p = (base / rel).resolve()
         proj = dash.projects.get(d["project"])
         roots = [base.resolve()] + ([Path(proj["home"]).resolve()] if proj and proj.get("home") else [])
@@ -394,9 +419,9 @@ class Docs:
         out["project_title"] = proj["title"] if proj else d["project"]
         out["stage"] = self.stage(dash, d)
         out["comments"] = d.get("comments", [])
-        for lang in ("ru", "en"):
-            f = self.read(d.get(lang))
-            info = {"path": d.get(lang), "exists": bool(f)}
+        for lang in LANGS:
+            f = self.read(lang_path(d, lang))
+            info = {"path": lang_path(d, lang), "exists": bool(f)}
             if f:
                 info.update(hash=f["hash"], mtime=f["mtime"])
                 if with_text:
@@ -507,8 +532,8 @@ class Docs:
         lines += ["Владелец оставил комментарии к фрагментам текста. Внеси правки по каждому прямо в файл. "
                   "Если правка касается смысла, поправь и вторую языковую версию, если она есть.", ""]
         for n, c in enumerate(open_c, 1):
-            lang = "русская" if c["lang"] == "ru" else "английская"
-            lines += [f"{n}. [{c['id']}, {lang} версия] Фрагмент: «{c['quote']}»", f"   Комментарий: {c['text']}", ""]
+            lang = {"ru": "русская версия", "en": "английская версия"}.get(c["lang"], "новость для OpenNet, " + str(opennet_path(d)))
+            lines += [f"{n}. [{c['id']}, {lang}] Фрагмент: «{c['quote']}»", f"   Комментарий: {c['text']}", ""]
         lines += self.footer(did, f" Если по какому-то комментарию нужно что-то сказать владельцу, запиши ответ в панель: "
                              f"`curl -s -X POST {API}/api/doc/{did}/resolve -H 'X-Dashboard: 1' -d '{{\"ids\":[\"<id>\"],\"note\":\"…\"}}'`.")
         return self.send_task(dash, did, "comments", lines, [c["id"] for c in open_c])
@@ -535,6 +560,27 @@ class Docs:
             lines += ["Картинки оставь те же, что в исходной версии."]
         lines += self.footer(did)
         return self.send_task(dash, did, "translate-" + to, lines)
+
+    def send_opennet(self, dash, did, title):
+        d = self.get(dash, did, register=True)
+        src = next((d[k] for k in ("ru", "en") if d.get(k) and Path(d[k]).is_file()), None)
+        if not src:
+            return {"ok": False, "error": "не из чего собирать новость: у статьи нет текста"}
+        target = opennet_path(d)
+        links = "; ".join(f"{SITES.get(k, k)}: {v}" for k, v in (d.get("published") or {}).items() if k != "opennet")
+        lines = self.header(d, title)
+        lines += [f"Собери из статьи новость для OpenNet и сохрани её в {target}.", "",
+                  "Формат файла: первая строка — заголовок новости; вторая — «Источник: <адрес>»; дальше пустая строка и "
+                  "текст новости в разметке формы OpenNet. Этот файл владелец правит в панели, а публикатор переносит "
+                  "в форму как есть: заголовок — в поле «Название», текст — в «Текст», адрес источника — в «Ссылка».",
+                  "Источник — опубликованная статья: " + (links + ". Возьми русскую публикацию, если она есть, иначе каноническую английскую."
+                                                          if links else "статья ещё нигде не опубликована, поэтому во второй "
+                                                          "строке оставь «Источник: (появится после публикации)» — публикатор "
+                                                          "подставит адрес."), "",
+                  OPENNET_RULES, "",
+                  "Новость пиши сам, своими словами, по фактам статьи: не сокращай и не пересказывай статью абзац за абзацем."]
+        lines += self.footer(did)
+        return self.send_task(dash, did, "opennet", lines)
 
     def send_draft(self, dash, did, title, wishes):
         d = self.get(dash, did, register=True)
@@ -582,13 +628,21 @@ class Docs:
             "cozystack": "Блог cozystack.io — по правилам раздела «Блог cozystack.io» в ~/.claude/CLAUDE.md (английская "
                          "версия, ветка blog/<slug>, page bundle). Это чужой репозиторий: текст PR покажи владельцу и создай "
                          "PR только после его одобрения; адрес появится после мержа мейнтейнерами.",
+            "opennet": f"OpenNet — русская новость из файла {opennet_path(d)} (вкладка «OpenNet» в редакторе; если файла "
+                       "нет, сначала собери его по правилам ниже). Опубликуй её после русской публикации статьи на Хабре "
+                       "или в блоге, потому что новости нужна ссылка на источник; если адреса источника ещё нет, OpenNet "
+                       "пропусти и напиши владельцу. Открой через Claude in Chrome форму " + OPENNET_FORM + " и заполни: "
+                       "«Название» — первая строка файла, «Текст» — всё после строки «Источник:», «Ссылка» — адрес источника, "
+                       "«Автор новости» — tym83, «Email» оставь пустым. Код с картинки и кнопку «Добавить» оставь владельцу: "
+                       "форма защищена капчей. Новость появится в ленте после проверки редакцией; когда она появится, запиши "
+                       f"её адрес: {rec('opennet')}.\n\n" + OPENNET_RULES,
             "other": "Другой ресурс — так, как просит владелец: " + (note.strip() or "(владелец не написал куда)"),
         }
         lines = self.header(d, title)
         lines += ["Владелец отметил площадки в панели и нажал «Опубликовать отмеченные»: это его одобрение текста, "
                   "публикуй без дополнительного согласования. Площадки:", ""]
         order = ([canonical] if canonical and not (d.get("published") or {}).get(canonical) else []) + \
-            [x for x in sites if x != canonical]
+            [x for x in sites if x not in (canonical, "opennet")] + (["opennet"] if "opennet" in sites else [])
         for n, site in enumerate(order, 1):
             lines.append(f"{n}. {how[site]}")
         lines.append("")
@@ -609,6 +663,8 @@ class Docs:
                           "английские площадки не публикуй и напиши владельцу, что ждёшь."]
         if "habr" in sites:
             lines += ["Хабр от канонического адреса не зависит: это русская версия, её можно готовить сразу."]
+        if "opennet" in sites:
+            lines += ["OpenNet публикуй последним: новости нужен адрес уже опубликованной статьи."]
         lines += ["", "После каждой публикации запиши её адрес в панель той же командой с кодом площадки "
                       f"({', '.join(order)}) и отметь публикацию в разделе «Статьи» роадмапа проекта."]
         if not order:
