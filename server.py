@@ -50,6 +50,8 @@ GH_REFRESH_INTERVAL = 30 * 60
 # Where Claude sessions run: Terminal.app tabs on macOS, tmux sessions elsewhere.
 TERMINAL = os.environ.get("CLAUDE_DASH_TERMINAL") or ("terminal-app" if sys.platform == "darwin" else "tmux")
 # Web terminal that attaches to a tmux session; the session name is appended to this URL.
+# Host names a reverse proxy serves the panel under (comma-separated); the proxy does the sign-in.
+PUBLIC_HOSTS = {h.strip() for h in os.environ.get("CLAUDE_DASH_PUBLIC_HOSTS", "").split(",") if h.strip()}
 WEB_TERMINAL_URL = os.environ.get("CLAUDE_DASH_TERMINAL_URL", "")
 NO_TTY = ("??", "?", "")
 APK_URL = "https://github.com/tym83/claude-dashboard-android/releases/latest/download/claude-dashboard.apk"
@@ -1542,7 +1544,7 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").split(":")[0]
         if self.remote:
             return bool(DASH.listener and host == DASH.listener.ip)
-        return host in ("127.0.0.1", "localhost")
+        return host in ("127.0.0.1", "localhost") or host in PUBLIC_HOSTS
 
     def device(self):
         """The paired device behind a remote request, or None."""
