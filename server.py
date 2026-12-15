@@ -573,9 +573,15 @@ def tmux_panes():
 
 
 def tmux_name(text: str) -> str:
-    """A tmux session name from a project title: tmux refuses dots and colons."""
-    name = re.sub(r"[^\w-]+", "-", text.lower()).strip("-")[:40]
+    """A tmux session name: ASCII letters, digits, "-" and "_", as the web terminal accepts them."""
+    name = re.sub(r"[^A-Za-z0-9_-]+", "-", text.lower()).strip("-")[:40]
     return name or "claude"
+
+
+def session_name(proj) -> str:
+    """The tmux session of a project is named after its folder: ~/projects/sankofa-media -> sankofa-media."""
+    home = proj.get("home")
+    return tmux_name(Path(home).name if home else proj["id"])
 
 
 def terminal_url(session: str) -> str:
@@ -746,6 +752,52 @@ def opened_in(where) -> dict:
         session = str(where).removeprefix("tmux:")
         return {"where": "tmux", "tmux": session, "url": terminal_url(session)}
     return {"where": where if where in ("tab", "window") else "tab"}
+
+
+def help_page() -> str:
+    """Cheat sheet for working on the server: every project with a link that opens its
+    session in the web terminal, then how tabs, files and the desktop work."""
+    import html
+    esc = html.escape
+    with DASH.lock:
+        projects = [p for p in DASH.projects.values() if not p["closed"]]
+    rows = []
+    for p in sorted(projects, key=lambda p: p["title"].lower()):
+        name = session_name(p)
+        url = terminal_url(name)
+        link = f'<a href="{esc(url)}" target="_blank">{esc(p["title"])}</a>' if url else esc(p["title"])
+        rows.append(f"<tr><td>{link}</td><td><code>{esc(name)}</code></td></tr>")
+    term = WEB_TERMINAL_URL.split("?")[0] if WEB_TERMINAL_URL else ""
+    return f"""<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Справка: работа на сервере</title>
+<style>body{{font:16px/1.55 -apple-system,system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;color:#1d1d1f}}
+h1{{font-size:1.6rem}}h2{{font-size:1.2rem;margin-top:2rem}}table{{border-collapse:collapse;width:100%}}
+td{{padding:.35rem .5rem;border-bottom:1px solid #eee}}code{{background:#f3f3f5;padding:.1rem .3rem;border-radius:4px}}
+a{{color:#0971eb;text-decoration:none}}a:hover{{text-decoration:underline}}kbd{{border:1px solid #ccc;border-radius:4px;padding:0 .3rem;font-size:.9em}}
+@media (prefers-color-scheme:dark){{body{{background:#1c1c1e;color:#eee}}td{{border-color:#333}}code{{background:#2c2c2e}}}}</style></head><body>
+<h1>Работа на сервере</h1>
+<p>Каждый проект живёт в своей сессии на сервере. Сессия работает, даже когда вкладка закрыта, поэтому её можно открыть
+с мака, а продолжить с телефона. Ссылка проекта открывает его сессию в веб-терминале; если сессии ещё нет, она
+создаётся, и в ней запускается Claude.</p>
+<h2>Проекты</h2>
+<table>{"".join(rows)}</table>
+<h2>Вкладки и переключение</h2>
+<p>Новая вкладка проекта — это новая вкладка браузера с адресом <code>{esc(term)}?arg=имя</code>; переключаются
+между проектами обычными вкладками браузера. Адрес без имени показывает все запущенные сессии и спрашивает, какую
+открыть, а новое имя создаёт новую сессию с Claude. Внутри одной вкладки список сессий открывает
+<kbd>Ctrl</kbd>+<kbd>B</kbd>, затем <kbd>S</kbd>: стрелками выбирается сессия, <kbd>Enter</kbd> переключает на неё.</p>
+<h2>С мака в Терминале</h2>
+<p>Команда <code>vm имя</code> открывает ту же сессию во вкладке Терминала, <code>vm</code> без имени показывает список,
+а имя дополняется клавишей <kbd>Tab</kbd>. Команда <code>vm-get</code> забирает файлы из папки загрузок сервера в
+<code>~/Downloads/from-vm</code>, а <code>vm-get файл</code> — один файл прямо в <code>~/Downloads</code>.</p>
+<h2>Адреса</h2>
+<p><a href="https://panel.agent.workshop.aenix.io">Панель проектов</a> показывает карточки, роадмапы и чат с Claude,
+а кнопка «Открыть проект» открывает его сессию в веб-терминале.
+<a href="https://desktop-tim.agent.workshop.aenix.io">Рабочий стол</a> нужен для Chrome: на нём входят на сайты, с которыми
+потом работают агенты, и смотрят, что делают браузеры агентов.
+<a href="https://files-tim.agent.workshop.aenix.io">Папка загрузок</a> открывает <code>~/Downloads</code> сервера:
+отсюда готовые файлы скачиваются на компьютер или телефон, а файлы для Claude загружаются на сервер.</p>
+</body></html>"""
 
 
 # ---------------------------------------------------------------- model
@@ -1244,7 +1296,7 @@ class Dashboard:
         if candidates:
             target = max(candidates, key=mtime)
             command = f"cd {sh_quote(str(HOME))} && claude --resume {target['id']}"
-            where = launch_session(command, card["title"])
+            where = launch_session(command, session_name(card))
             if not launched_ok(where):
                 return {"ok": False, "error": launch_error()}
             return {"ok": True, "action": "resumed", "session": target["id"],
@@ -1259,7 +1311,7 @@ class Dashboard:
         )
         command = (f"cd {sh_quote(str(HOME))} && claude --session-id {session_id} "
                    f"-n {sh_quote(card['title'][:60])} {sh_quote(prompt)}")
-        where = launch_session(command, card["title"])
+        where = launch_session(command, session_name(card))
         if not launched_ok(where):
             return {"ok": False, "error": launch_error()}
         self.state.update(lambda d: d["launched"].setdefault(pid, []).append(session_id))
@@ -1524,6 +1576,8 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/"):
                 return self.send(401, {"error": "device not paired"})
             return self.send(401, UNPAIRED_PAGE, "text/html; charset=utf-8")
+        if path == "/help":
+            return self.send(200, help_page().encode(), "text/html; charset=utf-8")
         if path in ("/", "/index.html"):
             return self.send(200, (STATIC_DIR / "index.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/static/qrcode.js" and not self.remote:
