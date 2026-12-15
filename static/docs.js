@@ -3,7 +3,7 @@
 const Docs = (() => {
   const D = { list: null, sites: {}, stages: {}, projects: [], doc: null, lang: "ru", stageFilter: "", q: "",
               base: {}, dirty: false, saving: false, timer: null, poll: null, conflict: false, menu: null };
-  const SITE_ICON = { habr: "Х", medium: "M", devto: "dev", linkedin: "in", aenix: "Æ", cozystack: "cz", other: "…" };
+  const SITE_ICON = { habr: "Х", medium: "M", devto: "dev", linkedin: "in", aenix: "Æ", cozystack: "cz", opennet: "on", other: "…" };
   const STAGE_ORDER = ["idea", "draft", "review", "agent", "ready", "published"];
   const root = () => $("#main");
 
@@ -174,7 +174,7 @@ const Docs = (() => {
   }
   function jobLine() {
     const j = D.doc.job, l = D.doc.last_job;
-    const what = k => ({ comments: "правки по комментариям", publish: "публикация", draft: "черновик", announce: "анонс", "translate-en": "перевод на английский", "translate-ru": "перевод на русский" })[k]
+    const what = k => ({ comments: "правки по комментариям", publish: "публикация", draft: "черновик", announce: "анонс", "translate-en": "перевод на английский", "translate-ru": "перевод на русский", opennet: "новость для OpenNet" })[k]
       || (k.startsWith("publish-") ? "публикация: " + (D.sites[k.slice(8)] || k) : k);
     if (j && D.doc.stage === "agent") return `<div class="dk-job run">Нейросеть работает: ${esc(what(j.kind))}… <a href="#" onclick="Docs.chat(); return false">чат проекта</a></div>`;
     if (l) return `<div class="dk-job">Последнее задание — ${esc(what(l.kind))}, ${dateTime(l.done_at)}. <a href="#" onclick="Docs.chat(); return false">Ответ в чате проекта</a></div>`;
@@ -184,7 +184,14 @@ const Docs = (() => {
     const d = D.doc, c = cur();
     const other = D.lang === "ru" ? "en" : "ru";
     let body;
-    if (c.exists) {
+    if (D.lang === "opennet" && !c.exists) {
+      const src = d.ru.exists || d.en.exists;
+      body = `<div class="doc empty"><p>Новости для OpenNet ещё нет.</p>
+        <p class="muted">OpenNet принимает короткую новость на русском от третьего лица, со ссылкой на источник и в своей разметке:
+        <code>[[адрес текст]]</code> — ссылка, <code>** </code> — пункт списка, <code>++ </code> — подзаголовок.</p>
+        <button class="btn primary" onclick="Docs.opennet()" ${d.stage === "agent" || !src ? "disabled" : ""}>Собрать новость для OpenNet</button>
+        <p class="muted small">${src ? `Новость соберёт сессия Claude проекта «${esc(d.project_title)}» и сохранит в ${esc(c.path || "")}` : "Сначала нужен текст статьи"}</p></div>`;
+    } else if (c.exists) {
       body = `<div id="doc" class="doc" lang="${D.lang}" contenteditable="plaintext-only" spellcheck="true">${splitBlocks(c.text).map(blockHtml).join("")}</div>`;
     } else if (d[other].exists) {
       const lang = D.lang === "en" ? "английскую" : "русскую";
@@ -203,7 +210,7 @@ const Docs = (() => {
       <div class="dk-head">
         <button class="btn" onclick="Docs.close()">← Все статьи</button>
         <div class="dk-htitle"><b>${esc(d.title)}</b><span>${esc(d.project_title)}</span></div>
-        <div class="seg"><button class="${D.lang === "ru" ? "on" : ""}" onclick="Docs.lang('ru')">RU</button><button class="${D.lang === "en" ? "on" : ""}" onclick="Docs.lang('en')">EN${d.en.exists ? "" : " +"}</button></div>
+        <div class="seg"><button class="${D.lang === "ru" ? "on" : ""}" onclick="Docs.lang('ru')">RU</button><button class="${D.lang === "en" ? "on" : ""}" onclick="Docs.lang('en')">EN${d.en.exists ? "" : " +"}</button><button class="${D.lang === "opennet" ? "on" : ""}" onclick="Docs.lang('opennet')" title="Новость для OpenNet">OpenNet${d.opennet && d.opennet.exists ? "" : " +"}</button></div>
         ${stageSelect()}
         <span id="saveState" class="muted small"></span>
         <div class="dk-actions">
@@ -334,6 +341,7 @@ const Docs = (() => {
   }
   const send = () => task("send", {}, "Правки отправлены");
   const translate = () => task("translate", { to: D.lang, retake: $("#retake")?.checked }, "Перевод заказан");
+  const opennet = () => task("opennet", {}, "Новость для OpenNet заказана");
   const draft = () => task("draft", { note: $("#draftNote")?.value || "" }, "Черновик заказан");
   function menu(kind) { D.menu = D.menu === kind ? null : kind; renderMenu(); }
   function renderMenu() {
@@ -349,11 +357,11 @@ const Docs = (() => {
     const canon = D.doc.canonical || "";
     const rows = Object.entries(D.sites).map(([k, label]) => {
       const url = (D.doc.published || {})[k] || "";
-      const needEn = EN.includes(k) && k !== "other", needRu = k === "habr";
+      const needEn = EN.includes(k) && k !== "other", needRu = k === "habr" || k === "opennet";
       const missing = (needEn && !D.doc.en.exists) ? "нужна английская версия" : (needRu && !D.doc.ru.exists) ? "нужна русская версия" : "";
       return `<div class="dk-site-row">
         <input type="checkbox" class="pub-site" value="${k}" ${missing || url ? "" : ""} ${missing ? "disabled" : ""} title="${missing || "Опубликовать здесь"}">
-        <b>${esc(label)}${k === "habr" ? ` <span class="muted small">до выбора хабов</span>` : ""}</b>
+        <b>${esc(label)}${k === "habr" ? ` <span class="muted small">до выбора хабов</span>` : k === "opennet" ? ` <span class="muted small">последней, до капчи; ${D.doc.opennet && D.doc.opennet.exists ? "текст из вкладки OpenNet" : "текст соберётся из русской версии"}</span>` : ""}</b>
         ${EN.includes(k) ? `<label class="small" title="Канонический адрес английской версии: остальные площадки сошлются на него и выйдут после него"><input type="radio" name="canon" value="${k}" ${canon === k ? "checked" : ""} onchange="Docs.setCanonical('${k}')"> канон</label>` : `<span></span>`}
         <input type="text" placeholder="ссылка на публикацию" value="${esc(url)}" onchange="Docs.setUrl('${k}', this.value)">
         ${k === "other" ? `<textarea id="otherNote" rows="2" placeholder="Куда и как публиковать: репозиторий, путь, формат"></textarea>` : ""}
@@ -386,7 +394,7 @@ const Docs = (() => {
       renderList(); await loadList(); if (!D.doc) renderList();
     },
     active: () => !!D.doc,
-    open, close, send, translate, draft, menu, publishChecked, setCanonical, announce, setUrl, setStage,
+    open, close, send, translate, opennet, draft, menu, publishChecked, setCanonical, announce, setUrl, setStage,
     startComment, cancelComment, saveComment, delComment, jump, reload,
     overwrite: () => flush(true),
     lang(l) { flush(); D.lang = l; D.dirty = false; renderEditor(); },
