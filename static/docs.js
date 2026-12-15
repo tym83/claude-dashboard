@@ -77,7 +77,7 @@ const Docs = (() => {
     if (/^#\s/.test(t)) return "h1";
     if (/^##\s/.test(t)) return "h2";
     if (/^###+\s/.test(t)) return "h3";
-    if (/^(!\[[^\]]*\]\([^)]+\)\s*)+$/.test(t.trim())) return "img";
+    if (/^(!\[[^\]]*\]\([^)\s]+(?:\s+"[^"]*")?\)\s*)+$/.test(t.trim())) return "img";
     if (/^\s*([-*+]|\d+\.)\s/.test(t)) return "list";
     if (/^>/.test(t)) return "quote";
     if (/^\|/.test(t)) return "table";
@@ -93,7 +93,7 @@ const Docs = (() => {
       .replace(/^(&gt;\s?)/gm, `<span class="mk">$1</span>`)
       .replace(/(`[^`\n]+`)/g, `<span class="ic">$1</span>`)
       .replace(/(\*\*[^*\n]+\*\*)/g, `<span class="em">$1</span>`)
-      .replace(/(!?\[)([^\]\n]*)(\]\()([^)\s]+)(\))/g, `<span class="mk">$1</span><span class="lnk">$2</span><span class="mk">$3</span><span class="url">$4</span><span class="mk">$5</span>`);
+      .replace(/(!?\[)([^\]\n]*)(\]\()([^)\s]+)((?:\s+&quot;[^"\n]*?&quot;)?\))/g, `<span class="mk">$1</span><span class="lnk">$2</span><span class="mk">$3</span><span class="url">$4</span><span class="mk">$5</span>`);
   }
   function imgUrl(src) {
     if (/^https?:/.test(src)) return src;
@@ -101,8 +101,8 @@ const Docs = (() => {
   }
   function blockHtml(t, i) {
     const type = blockType(t, i);
-    const pics = type === "img" ? `<span class="pics" contenteditable="false">${[...t.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)]
-      .map(m => `<img src="${esc(imgUrl(m[2]))}" alt="${esc(m[1])}" loading="lazy" onerror="this.outerHTML='<div class=&quot;img-miss&quot;>Картинка не загрузилась: файла нет по этому адресу</div>'">`).join("")}</span>` : "";
+    const pics = type === "img" ? `<span class="pics" contenteditable="false">${[...t.matchAll(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g)]
+      .map(m => `<img src="${esc(imgUrl(m[2]))}" alt="${esc(m[1])}" loading="lazy" onerror="this.outerHTML='<div class=&quot;img-miss&quot;>Картинка не загрузилась: файла нет по этому адресу</div>'">${m[3] ? `<span class="cap">${esc(m[3])}</span>` : ""}`).join("")}</span>` : "";
     // The whole document is one editable field, as in a text editor: paragraphs can be joined,
     // split and selected together. Images are non-editable islands under their Markdown line.
     return `<div class="blk t-${type}"><span class="src">${inline(t, type)}</span>${pics}</div>`;
