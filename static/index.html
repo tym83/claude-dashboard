@@ -608,10 +608,11 @@ function focusBlock() {
         const [title, rest] = f.type === "article" ? splitTitle(f.text) : [f.text, ""];
         const old = !f.done_at && new Date(f.added * 1000).toDateString() !== today;
         const open = f.type === "project" ? `openDetail('${f.ref}')` : f.type === "article" && f.project ? `openDetail('${f.project}')` : f.type === "doc" ? `openDoc('${f.ref}')` : f.type === "aeman" ? `S.page='aeman'; localStorage.setItem('page','aeman'); S.openTasks.add('${f.ref}'); render()` : "";
+        const href = f.type === "doc" ? `#doc/${f.ref}` : f.type === "project" ? `#${f.ref}` : f.type === "article" && f.project ? `#${f.project}` : "#";
         return `<li class="${f.done_at ? "done" : ""} ${f.gone ? "gone" : ""}" draggable="true" data-id="${f.id}">
           <input type="checkbox" ${f.done_at ? "checked" : ""} title="Сделано сегодня" onchange="focusDone('${f.id}', this.checked)">
           <span class="kind fk-${f.type} ${f.zone ? "zone-" + f.zone : ""}">${FOCUS_KIND[f.type]}</span>
-          <div class="ft">${open ? `<a href="#" onclick="event.preventDefault(); ${open}">${md(title)}</a>` : md(title)}
+          <div class="ft">${open ? `<a href="${href}" onclick="if (event.button || event.ctrlKey || event.metaKey || event.shiftKey) return; event.preventDefault(); ${open}">${md(title)}</a>` : md(title)}
             ${f.meta || f.gone || old || rest ? `<div class="fm">${[f.gone ? (f.type === "doc" ? "статья убрана с панели" : f.type === "article" ? "уже нет в роадмапе" : f.type === "aeman" ? "закрыта или отложена в aeman" : "проекта больше нет") : "", old ? "в фокусе с " + date(f.added) : "", f.meta ? md(f.meta) : "", rest ? md(rest) : ""].filter(Boolean).join(" · ")}</div>` : ""}</div>
           <button class="x-btn" title="Убрать из фокуса" onclick="focusRemove('${f.id}')">×</button></li>`;
       }).join("")}</ul>` : `<div class="muted small">Отметьте ☆ у карточки, статьи или задачи aeman, чтобы она появилась здесь, или впишите свою задачу ниже.</div>`}
