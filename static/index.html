@@ -26,6 +26,7 @@ button { font: inherit; cursor: pointer; }
 header { position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--line); padding: 14px 24px; display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: center; }
 h1 { font-size: 19px; margin: 0; letter-spacing: -.01em; }
+h1 a { color: inherit; text-decoration: none; }
 .summary { color: var(--ink-2); font-size: 13px; display: flex; gap: 14px; flex-wrap: wrap; }
 .summary b { color: var(--ink); }
 .summary .s-stale b { color: var(--stale); }
@@ -398,7 +399,7 @@ body.remote .local-only { display: none !important; }
 </head>
 <body>
 <header>
-  <h1>Проекты Claude</h1>
+  <h1><a href="?home" id="home" title="Главная страница панели">Проекты Claude</a></h1>
   <div class="pages" id="pages">
     <button data-p="projects">Проекты</button>
     <button data-p="aeman">Задачи aeman <span id="aemanCount"></span></button>
@@ -1098,6 +1099,16 @@ $("#refresh").addEventListener("click", async e => {
 $("#overlay").addEventListener("click", e => { if (e.target.id === "overlay") closeDetail(); });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closePhone(); if (e.key === "Escape" && S.detail && document.activeElement?.id !== "chatText") closeDetail(); });
 
+if (new URLSearchParams(location.search).has("home")) {
+  S.page = "projects"; localStorage.setItem("page", "projects"); history.replaceState(null, "", location.pathname);
+}
+$("#home").addEventListener("click", e => {
+  if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  e.preventDefault();
+  if (S.page === "docs") Docs.leave();
+  S.page = "projects"; localStorage.setItem("page", "projects"); if (S.detail) closeDetail(); render();
+  window.scrollTo(0, 0);
+});
 if (location.hash.startsWith("#doc/")) { S.page = "docs"; localStorage.setItem("page", "docs"); }
 load().then(() => { const [id, view] = location.hash.slice(1).split("/"); if (id && S.projects.some(p => p.id === id)) openDetail(id, view); });
 setInterval(() => { if (!document.hidden) { load(); loadAeman(); loadFocus(); loadLimits(); } }, 60000);
