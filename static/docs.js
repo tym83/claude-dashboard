@@ -36,11 +36,11 @@ const Docs = (() => {
       const open = d.comments.filter(c => c.status === "open").length;
       const starred = inFocus("doc", d.id) || (d.item && inFocus("article", d.item));
       const paths = [d.ru.path && (d.ru.exists ? d.ru.path : null), d.en.path && (d.en.exists ? d.en.path : null)].filter(Boolean);
-      return `<div class="dk-card st-${d.stage}" onclick="Docs.cardClick(event, '${d.id}')" onauxclick="Docs.cardClick(event, '${d.id}')" onmousedown="if (event.button === 1) event.preventDefault()">
+      return `<div class="dk-card st-${d.stage}">
         <div class="dk-top"><span class="dk-stage">${esc(D.stages[d.stage])}</span>
           <span class="dk-btns"><button class="x-btn pin ${starred ? "on" : ""}" title="В фокус сегодня" onclick="event.stopPropagation(); Docs.star('${d.id}')">${starred ? "★" : "☆"}</button>
           <button class="x-btn" title="Убрать с панели" onclick="event.stopPropagation(); Docs.hide('${d.id}')">×</button></span></div>
-        <div class="dk-title">${esc(d.title)}</div>
+        <a class="dk-title dk-open" href="#doc/${d.id}" onclick="Docs.cardClick(event, '${d.id}')">${esc(d.title)}</a>
         ${d.ru.title && d.en.title ? `<div class="dk-sub">${esc(d.en.title)}</div>` : ""}
         <div class="dk-proj"><a href="#" title="Открыть карточку проекта" onclick="event.preventDefault(); event.stopPropagation(); openDetail('${d.project}')">${esc(d.project_title)}</a>${d.mtime ? " · правка " + date(d.mtime) : ""}</div>
         ${d.note && d.note !== d.title ? `<div class="dk-note" title="Пункт роадмапа">${md(d.note)}</div>` : ""}
@@ -136,11 +136,12 @@ const Docs = (() => {
   }
 
   /* ---------------- editor ---------------- */
-  // Plain click opens the article here; a middle click or Ctrl/Cmd-click opens it in a new browser tab.
+  // The card title is a real link stretched over the card, so the browser opens it in a new tab
+  // on a middle click, Ctrl/Cmd-click or from the context menu; a plain click opens it in place.
   function cardClick(e, id) {
-    if (e.target.closest("button, a, input")) return;
-    if (e.button === 1 || e.ctrlKey || e.metaKey) { window.open(location.pathname + "#doc/" + id, "_blank"); return; }
-    if (e.button === 0) open(id);
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    open(id);
   }
   async function open(id, lang) {
     if (!D.list) await loadList();
