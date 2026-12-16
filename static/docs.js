@@ -36,7 +36,7 @@ const Docs = (() => {
       const open = d.comments.filter(c => c.status === "open").length;
       const starred = inFocus("doc", d.id) || (d.item && inFocus("article", d.item));
       const paths = [d.ru.path && (d.ru.exists ? d.ru.path : null), d.en.path && (d.en.exists ? d.en.path : null)].filter(Boolean);
-      return `<div class="dk-card st-${d.stage}" onclick="Docs.open('${d.id}')">
+      return `<div class="dk-card st-${d.stage}" onclick="Docs.cardClick(event, '${d.id}')" onauxclick="Docs.cardClick(event, '${d.id}')" onmousedown="if (event.button === 1) event.preventDefault()">
         <div class="dk-top"><span class="dk-stage">${esc(D.stages[d.stage])}</span>
           <span class="dk-btns"><button class="x-btn pin ${starred ? "on" : ""}" title="В фокус сегодня" onclick="event.stopPropagation(); Docs.star('${d.id}')">${starred ? "★" : "☆"}</button>
           <button class="x-btn" title="Убрать с панели" onclick="event.stopPropagation(); Docs.hide('${d.id}')">×</button></span></div>
@@ -136,6 +136,12 @@ const Docs = (() => {
   }
 
   /* ---------------- editor ---------------- */
+  // Plain click opens the article here; a middle click or Ctrl/Cmd-click opens it in a new browser tab.
+  function cardClick(e, id) {
+    if (e.target.closest("button, a, input")) return;
+    if (e.button === 1 || e.ctrlKey || e.metaKey) { window.open(location.pathname + "#doc/" + id, "_blank"); return; }
+    if (e.button === 0) open(id);
+  }
   async function open(id, lang) {
     if (!D.list) await loadList();
     D.doc = await api(`/api/doc/${id}`);
@@ -396,7 +402,7 @@ const Docs = (() => {
       renderList(); await loadList(); if (!D.doc) renderList();
     },
     active: () => !!D.doc,
-    open, close, send, translate, opennet, draft, menu, publishChecked, setCanonical, announce, setUrl, setStage,
+    open, cardClick, close, send, translate, opennet, draft, menu, publishChecked, setCanonical, announce, setUrl, setStage,
     startComment, cancelComment, saveComment, delComment, jump, reload,
     overwrite: () => flush(true),
     lang(l) { flush(); D.lang = l; D.dirty = false; renderEditor(); },
