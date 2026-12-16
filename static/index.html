@@ -249,6 +249,10 @@ body[data-page=aeman] .projects-only, body[data-page=docs] .projects-only, body[
 .dk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
 .dk-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; cursor: pointer; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 5px; }
 .dk-card:hover { border-color: var(--ink-3); }
+.dk-card { position: relative; }
+a.dk-open { display: block; color: inherit; text-decoration: none; }
+a.dk-open::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.dk-card button, .dk-card a:not(.dk-open), .dk-card input { position: relative; z-index: 1; }
 .dk-top { display: flex; justify-content: space-between; align-items: center; }
 .dk-stage { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--chip); color: var(--ink-2); }
 .st-idea .dk-stage { background: var(--chip); }
