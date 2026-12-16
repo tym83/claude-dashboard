@@ -1735,6 +1735,8 @@ class Handler(BaseHTTPRequestHandler):
                 D.update(DASH, did, lambda x: x.__setitem__("stage", body.get("stage") or None))
             elif action == "canonical" and (body.get("site") in docs.SITES or not body.get("site")):
                 D.update(DASH, did, lambda x: x.__setitem__("canonical", body.get("site") or None))
+            elif action == "release":
+                D.update(DASH, did, lambda x: x.get("job") and x["job"].__setitem__("released", True))
             elif action == "hide":
                 D.update(DASH, did, lambda x: x.__setitem__("hidden", True))
             elif action == "unhide":

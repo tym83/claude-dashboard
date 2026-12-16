@@ -375,6 +375,15 @@ class Docs:
         job = d.get("job")
         if not job:
             return False
+        if job.get("released"):
+            return False
+        # A translation is done once its file appeared after the task was sent: the session
+        # that took it may stay busy with other work for hours and must not lock the article.
+        kind = job.get("kind", "")
+        if kind.startswith("translate-"):
+            p = lang_path(d, kind.split("-", 1)[1])
+            if p and Path(p).is_file() and Path(p).stat().st_mtime > job.get("at", 0):
+                return False
         sid = job.get("sid")
         if dash.runner.busy(sid):
             return True

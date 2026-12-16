@@ -184,7 +184,7 @@ const Docs = (() => {
     const j = D.doc.job, l = D.doc.last_job;
     const what = k => ({ comments: "правки по комментариям", publish: "публикация", draft: "черновик", announce: "анонс", "translate-en": "перевод на английский", "translate-ru": "перевод на русский", opennet: "новость для OpenNet" })[k]
       || (k.startsWith("publish-") ? "публикация: " + (D.sites[k.slice(8)] || k) : k);
-    if (j && D.doc.stage === "agent") return `<div class="dk-job run">Нейросеть работает: ${esc(what(j.kind))}… <a href="#" onclick="Docs.chat(); return false">чат проекта</a></div>`;
+    if (j && D.doc.stage === "agent") return `<div class="dk-job run">Нейросеть работает: ${esc(what(j.kind))}… <a href="#" onclick="Docs.chat(); return false">чат проекта</a> · <a href="#" onclick="Docs.release(); return false">снять блокировку</a></div>`;
     if (l) return `<div class="dk-job">Последнее задание — ${esc(what(l.kind))}, ${dateTime(l.done_at)}. <a href="#" onclick="Docs.chat(); return false">Ответ в чате проекта</a></div>`;
     return "";
   }
@@ -418,6 +418,7 @@ const Docs = (() => {
     async hide(id) { await api(`/api/doc/${id}/hide`, {}); await loadList(); renderList(); toast("Статья убрана. Вернуть её можно в списке «Убранные с панели» внизу"); },
     async unhide(id) { await api(`/api/doc/${id}/unhide`, {}); await loadList(); renderList(); },
     chat() { if (D.doc) openDetail(D.doc.project, "chat"); },
+    async release() { if (!D.doc) return; await api(`/api/doc/${D.doc.id}/release`, {}); open(D.doc.id); toast("Блокировка снята, статью можно править"); },
     addForm() {
       $("#dkAdd").innerHTML = `<div class="dk-menu"><b>Добавить статью</b>
         <select id="addProj">${D.projects.map(p => `<option value="${p.id}">${esc(p.title)}</option>`).join("")}</select>
