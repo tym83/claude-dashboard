@@ -14,7 +14,7 @@ The project details show what the project is, the last update, what is next, lin
 
 **Чат с Claude** talks to Claude about the project. If a session runs in a Terminal tab, the panel shows its transcript and types the message into that tab; otherwise it runs `claude -p --resume` in the background and writes to the same transcript. A dot on the chat button marks an answer you have not read yet.
 
-The page has three tabs. **Проекты** (projects) holds the blocks below, each of which can be switched off in the header:
+The page has four tabs. **Проекты** (projects) holds the blocks below, each of which can be switched off in the header:
 
 - **Limits**, on top of every tab: the 5-hour and weekly usage of each Claude account, of Codex and of Kimi, with the time until each window resets.
 - **В фокусе сегодня** (today's focus), on top of both tabs: a ☆ on a project, an article or an aeman task adds it here, and your own tasks are typed in directly. Items are checked off and reordered by dragging; unfinished ones carry over to the next day, done ones leave after a day.
@@ -24,6 +24,12 @@ The page has three tabs. **Проекты** (projects) holds the blocks below, e
 **Задачи aeman** lists your open tasks on an aeman board, grouped by its colour zones. aeman keeps the board in a git repository; the panel keeps a shallow clone and pulls it every 5 minutes with the `gh` credentials. Any task or article can be removed from the panel with ×.
 
 **Статьи** (articles) is an editor for articles that Claude writes. It lists every article from the roadmaps with its stage (idea, draft, review, edits with the model, ready, published), its Russian and English versions and the sites it is published on. The editor shows the raw Markdown with all its markup, as Sublime Text does, and the images under the lines that reference them. You edit in place, and the file is saved as you type. Select a fragment to comment on it; **Отправить правки нейросети** sends every new comment as a task file to the Claude session that last wrote the article, so the session that knows the article makes the edits. An empty English tab offers a translation, with an option to retake the screenshots. **Опубликовать** publishes to the ticked sites (Habr, OpenNet, Medium, dev.to, LinkedIn, the aenix.io and cozystack.io blogs or a site you describe); the English site marked canonical goes first, and the others link to it. The **OpenNet** tab holds a separate Russian news item for opennet.ru: written in the third person, with a link to the published article as its source and in the site's own markup (`[[url text]]` for links, `**` for list items, `++` for subheadings). Claude builds it from the article on request, you edit it in the tab, and publishing fills the OpenNet form last, after the Russian article is out; the captcha and the final click stay with you.
+
+**Финансы** (finance) keeps personal money in order with about five minutes a week. Once a week the **Сверка недели** (weekly check-in) asks for the balance of every account, the prices of securities without a ticker and, if you did not record operations one by one, the week's spending as one sum per category. The panel then compares how much the money on the accounts changed with what was recorded and books the difference as unrecorded spending, so the figures stay close to reality even when you write little down. The **Финансы** tab is marked with a dot when the check-in is due.
+
+On top of that the tab shows net worth over time with and without a stake in a private company, income and spending by month, this month's spending by category against the monthly budgets, the payments of the next weeks and the load of recurring payments for a year, purchase goals with the sum to put aside each month, how much you need to earn to reach every goal in time (with tax and an emergency fund of a chosen number of months), and a forecast of money on the accounts for a year. Accounts hold several currencies, converted at daily rates from open.er-api.com; securities with a Yahoo Finance ticker update their price themselves. A stake in a private company is valued by annual revenue times a multiple, by the last round or by your own figure, minus a discount for illiquidity.
+
+The search bar on top sends questions to Claude: whether you can afford a purchase, what the money went to, when the goals will be reached, a chart of anything in the data. Claude runs as `claude -p` with access only to the finance command line tool (`finance.py`), web search and web pages; it can also record operations, accounts and goals when asked in plain words, and every write first copies the database. Charts in answers are drawn by the panel from a ```` ```chart ```` block. The data lives in `~/.claude-dashboard/finance/finance.db` (readable only by you) with a daily copy in `backups/`, never in the repository.
 
 ## Phone
 
@@ -67,6 +73,8 @@ Everything the panel adds itself (snoozes, hidden projects, focus, read marks, p
 | `CLAUDE_DASH_GITHUB_OWNERS` | the author's users and orgs; comma-separated GitHub owners whose `owner/repo` mentions in memory count as repositories |
 | `CLAUDE_DASH_PERSONAL_OWNERS` | the author's; owners whose every push and issue counts as your own work |
 | `CLAUDE_DASH_KIMI_PODS` | none; Kimi accounts logged in inside Kubernetes pods, one per line: `label|kubeconfig|context|namespace|selector|kimi home|uid` |
+| `CLAUDE_DASH_FINANCE_DB` | `~/.claude-dashboard/finance/finance.db` |
+| `CLAUDE_DASH_FINANCE_MODEL` | the default Claude model; the model that answers finance questions |
 
 Claude Code passes the rate limits only to the statusline, so the limits of Claude accounts need a statusline wrapper that saves them to `~/.claude-dashboard/limits/claude-<account>.json` and then runs your usual statusline.
 
