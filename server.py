@@ -28,6 +28,7 @@ import mimetypes
 import urllib.parse
 
 import docs
+import finance
 import chat
 import remote
 from summaries import Summarizer
@@ -684,6 +685,8 @@ class Dashboard:
         self.runner = chat.Runner(HOME, DATA_DIR / "chat-logs", on_answer=lambda sid, pid: self.note_answer(sid, pid),
                                   idle_hours=float(os.environ.get("CLAUDE_DASH_CHAT_IDLE_HOURS", "8")))
         self.docs = docs.Docs(DATA_DIR)
+        self.finance = finance.Store()
+        self.asker = finance.Asker(self.finance, self.finance.path.parent / "asks.json")
         self.projects = {}
         self.live = {}
         self.lock = threading.Lock()
@@ -1473,6 +1476,10 @@ class Handler(BaseHTTPRequestHandler):
             if not d:
                 return self.send(404, {"error": "not found"})
             return self.send(200, DASH.docs.summary(DASH, d, with_text=self.query().get("text") != "0"))
+        if path == "/static/finance.js":
+            return self.send(200, (STATIC_DIR / "finance.js").read_bytes(), "text/javascript; charset=utf-8")
+        if path.startswith("/api/finance"):
+            return self.finance_get(path)
         if path == "/api/limits":
             return self.send(200, limits.snapshot(HOME, DATA_DIR))
         if path == "/api/focus":
@@ -1568,6 +1575,8 @@ class Handler(BaseHTTPRequestHandler):
             hide = bool(body.get("hidden"))
             DASH.state.update(lambda d: d[field].__setitem__(key, now()) if hide else d[field].pop(key, None))
             return self.send(200, {"ok": True})
+        if path.startswith("/api/finance/"):
+            return self.finance_post(path, body)
         if path == "/api/docs/add":
             if body.get("project") not in DASH.projects:
                 return self.send(400, {"error": "выберите проект"})
@@ -1662,6 +1671,70 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(400, {"error": "bad request"})
         self.send(200, DASH.build(pid, full=True))
 
+    def finance_get(self, path):
+        F = DASH.finance
+        if path == "/api/finance":
+            return self.send(200, {**F.overview(), "lists": F.lists()})
+        if path == "/api/finance/tx":
+            month = self.query().get("month", "")
+            return self.send(200, {"transactions": F.transactions(month if re.fullmatch(r"\d{4}-\d{2}", month) else None)})
+        if path == "/api/finance/asks":
+            return self.send(200, {"asks": DASH.asker.list()})
+        m = re.fullmatch(r"/api/finance/ask/(\w+)", path)
+        if m:
+            item = DASH.asker.get(m.group(1))
+            return self.send(200, item) if item else self.send(404, {"error": "not found"})
+        return self.send(404, {"error": "not found"})
+
+    def finance_post(self, path, body):
+        F = DASH.finance
+        try:
+            if path == "/api/finance/save":
+                rid = F.save(str(body.get("table")), body.get("values") or {}, body.get("id"))
+                return self.send(200, {"ok": True, "id": rid})
+            if path == "/api/finance/delete":
+                F.delete(str(body.get("table")), body.get("id"))
+                return self.send(200, {"ok": True})
+            if path == "/api/finance/balance":
+                F.set_balance(body["account_id"], body["amount"], body.get("date") or None)
+                return self.send(200, {"ok": True})
+            if path == "/api/finance/settings":
+                F.set_settings(body)
+                threading.Thread(target=F.refresh_fx, daemon=True).start()
+                return self.send(200, {"ok": True})
+            if path == "/api/finance/rate":
+                F.set_rate(str(body["currency"]), float(body["per_usd"]))
+                return self.send(200, {"ok": True})
+            if path == "/api/finance/prices":
+                F.refresh_fx(force=True)
+                done, failed = F.refresh_prices()
+                return self.send(200, {"ok": True, "updated": done, "failed": failed})
+            if path == "/api/finance/checkin":
+                return self.send(200, F.checkin(body.get("balances") or {}, body.get("prices") or {},
+                                                body.get("spend") or {}, str(body.get("note", "")),
+                                                body.get("date") or None, bool(body.get("book_untracked"))))
+            if path == "/api/finance/ask":
+                q = str(body.get("q", "")).strip()
+                if not q:
+                    return self.send(400, {"error": "пустой вопрос"})
+                return self.send(200, DASH.asker.ask(q[:4000], body.get("follow") or None))
+            if path == "/api/finance/ask_remove":
+                DASH.asker.remove(str(body.get("id", "")))
+                return self.send(200, {"ok": True})
+        except (ValueError, KeyError, TypeError) as exc:
+            return self.send(400, {"error": str(exc) or "неверный запрос"})
+        return self.send(404, {"error": "not found"})
+
+
+def finance_loop():
+    while True:
+        try:
+            DASH.finance.refresh_fx()
+            DASH.finance.backup()
+        except Exception as exc:  # the next tick retries
+            print("finance refresh failed:", exc, flush=True)
+        time.sleep(6 * 3600)
+
 
 def background():
     while True:
@@ -1679,6 +1752,7 @@ def background():
 def main():
     DASH.scan()
     threading.Thread(target=background, daemon=True).start()
+    threading.Thread(target=finance_loop, daemon=True).start()
     threading.Thread(target=DASH.aeman.loop, daemon=True).start()
     DASH.aeman_writer.start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
