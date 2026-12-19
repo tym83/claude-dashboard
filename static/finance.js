@@ -560,7 +560,9 @@ const Fin = (() => {
   }
 
   /* ---------------- edit forms ---------------- */
-  const TITLES = { accounts: "Счёт", categories: "Категория", transactions: "Операция", payments: "Регулярный платёж", goals: "Цель", holdings: "Бумага", valuations: "Оценка доли в компании" };
+  const TITLES = { accounts: ["Счёт", "Новый счёт"], categories: ["Категория", "Новая категория"], transactions: ["Операция", "Новая операция"],
+                   payments: ["Регулярный платёж", "Новый регулярный платёж"], goals: ["Цель", "Новая цель"], holdings: ["Бумага", "Новая бумага"],
+                   valuations: ["Оценка доли в компании", "Новая оценка доли в компании"] };
   function fields(table, v) {
     const d = F.data, L = d.lists;
     const accs = [["", "—"], ...L.accounts.filter(a => !a.archived || a.id === v.account_id).map(a => [a.id, a.name])];
@@ -611,7 +613,7 @@ const Fin = (() => {
     };
     let box = $("#finModal");
     if (!box) { box = document.createElement("div"); box.id = "finModal"; box.className = "modal"; box.innerHTML = `<div class="modal-box" id="finModalBox"></div>`; document.body.append(box); box.addEventListener("click", e => { if (e.target === box) close(); }); }
-    $("#finModalBox").innerHTML = `<button class="close-x" onclick="Fin.close()">×</button><h2>${id ? "" : "Новая: "}${TITLES[table].toLowerCase().replace(/^./, c => id ? c.toUpperCase() : c)}</h2>
+    $("#finModalBox").innerHTML = `<button class="close-x" onclick="Fin.close()">×</button><h2>${TITLES[table][id ? 0 : 1]}</h2>
       ${HELP[table] ? `<p class="small muted">${HELP[table]}</p>` : ""}
       <form class="fin-form" onsubmit="Fin.submit(event)">${fields(table, v).map(input).join("")}
         <div class="fin-actions">${id ? `<button type="button" class="btn danger" onclick="Fin.remove()">Удалить</button>` : ""}<span style="flex:1"></span><button type="button" class="btn" onclick="Fin.close()">Отмена</button><button class="btn primary">Сохранить</button></div></form>`;
