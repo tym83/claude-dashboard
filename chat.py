@@ -198,7 +198,9 @@ class Runner:
         if not fifo.exists():
             os.mkfifo(fifo, 0o600)
         cmd = ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-               "--permission-mode", "auto"]
+               "--permission-mode", "auto",
+               # Print mode leaves Claude in Chrome off by default; articles are published through it.
+               "--chrome"]
         cmd += ["--session-id", sid] if new else ["--resume", sid]
         if name:
             cmd += ["-n", name]
