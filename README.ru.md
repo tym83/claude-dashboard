@@ -75,6 +75,7 @@ scripts/install-launchd.sh        # запуск при входе в систе
 | `CLAUDE_DASH_KIMI_PODS` | нет; аккаунты Kimi, вошедшие внутри подов Kubernetes, по одному на строку: `метка|kubeconfig|контекст|namespace|селектор|папка kimi|uid` |
 | `CLAUDE_DASH_FINANCE_DB` | `~/.claude-dashboard/finance/finance.db` |
 | `CLAUDE_DASH_FINANCE_MODEL` | модель Claude по умолчанию; модель, которая отвечает на вопросы о финансах |
+| `CLAUDE_DASH_EDITOR_URL` | нет; адрес текстового редактора с веб-интерфейсом (http или https), который открывается внутри панели на вкладке «Редактор». Если адрес не задан, вкладки нет; на телефоне она не показывается никогда |
 
 Claude Code отдаёт лимиты только строке состояния, поэтому для аккаунтов Claude нужна обёртка строки состояния: она сохраняет лимиты в `~/.claude-dashboard/limits/claude-<аккаунт>.json` и запускает вашу обычную строку состояния.
 

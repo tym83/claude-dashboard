@@ -54,6 +54,16 @@ def env_list(name, default):
     return tuple(x.strip() for x in value.split(",") if x.strip()) if value is not None else default
 
 
+def editor_url():
+    """Address of the web text editor for the editor tab; anything but an http(s) URL turns the tab off."""
+    url = os.environ.get("CLAUDE_DASH_EDITOR_URL", "").strip()
+    try:
+        parts = urllib.parse.urlsplit(url)
+        return url if parts.scheme in ("http", "https") and parts.hostname else ""
+    except ValueError:
+        return ""
+
+
 # GitHub users and orgs whose "owner/repo" mentions in memory count as repositories.
 GITHUB_OWNERS = env_list("CLAUDE_DASH_GITHUB_OWNERS", (
     "tym83", "aenix-org", "aenix-io", "cozystack", "sankofa-media", "kuberoot-dev",
@@ -1456,7 +1466,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, (STATIC_DIR / "qrcode.js").read_bytes(), "text/javascript; charset=utf-8")
         if path == "/api/projects":
             return self.send(200, {"projects": DASH.cards(), "scanned_at": DASH.scanned_at,
-                                   "stale_days": STALE_SECONDS // 86400, "remote": self.remote})
+                                   "stale_days": STALE_SECONDS // 86400, "remote": self.remote,
+                                   "editor_url": "" if self.remote else editor_url()})
         if path == "/static/docs.js":
             return self.send(200, (STATIC_DIR / "docs.js").read_bytes(), "text/javascript; charset=utf-8")
         if path == "/api/docs":
