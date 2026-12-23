@@ -75,6 +75,7 @@ Everything the panel adds itself (snoozes, hidden projects, focus, read marks, p
 | `CLAUDE_DASH_KIMI_PODS` | none; Kimi accounts logged in inside Kubernetes pods, one per line: `label|kubeconfig|context|namespace|selector|kimi home|uid` |
 | `CLAUDE_DASH_FINANCE_DB` | `~/.claude-dashboard/finance/finance.db` |
 | `CLAUDE_DASH_FINANCE_MODEL` | the default Claude model; the model that answers finance questions |
+| `CLAUDE_DASH_EDITOR_URL` | none; the http(s) address of a web text editor, opened inside the panel in the **Редактор** (editor) tab. Without it the tab is not shown; it is never shown on a phone |
 
 Claude Code passes the rate limits only to the statusline, so the limits of Claude accounts need a statusline wrapper that saves them to `~/.claude-dashboard/limits/claude-<account>.json` and then runs your usual statusline.
 
