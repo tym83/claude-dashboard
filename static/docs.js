@@ -370,7 +370,7 @@ const Docs = (() => {
       const missing = (needEn && !D.doc.en.exists) ? "нужна английская версия" : (needRu && !D.doc.ru.exists) ? "нужна русская версия" : "";
       return `<div class="dk-site-row">
         <input type="checkbox" class="pub-site" value="${k}" ${missing || url ? "" : ""} ${missing ? "disabled" : ""} title="${missing || "Опубликовать здесь"}">
-        <b>${esc(label)}${k === "habr" ? ` <span class="muted small">до выбора хабов</span>` : k === "opennet" ? ` <span class="muted small">последней, до капчи; ${D.doc.opennet && D.doc.opennet.exists ? "текст из вкладки OpenNet" : "текст соберётся из русской версии"}</span>` : ""}</b>
+        <b>${esc(label)}${k === "habr" ? ` <span class="muted small">до выбора хабов</span>` : k === "opennet" ? ` <span class="muted small">до Хабра, до капчи; ${D.doc.opennet && D.doc.opennet.exists ? "текст из вкладки OpenNet" : "текст соберётся из русской версии"}</span>` : ""}</b>
         ${EN.includes(k) ? `<label class="small" title="Канонический адрес английской версии: остальные площадки сошлются на него и выйдут после него"><input type="radio" name="canon" value="${k}" ${canon === k ? "checked" : ""} onchange="Docs.setCanonical('${k}')"> канон</label>` : `<span></span>`}
         <input type="text" placeholder="ссылка на публикацию" value="${esc(url)}" onchange="Docs.setUrl('${k}', this.value)">
         ${k === "other" ? `<textarea id="otherNote" rows="2" placeholder="Куда и как публиковать: репозиторий, путь, формат"></textarea>` : ""}

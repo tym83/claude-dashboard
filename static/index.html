@@ -506,6 +506,15 @@ body[data-page=finance] .projects-only, body[data-page=finance] #q { display: no
   .fin-ask-row { flex-direction: column; } .fin-tile .v { font-size: 19px; }
   .fin-table th:nth-child(3), .fin-table td:nth-child(3) { display: none; }
 }
+
+/* ---------- editor ---------- */
+body:not([data-page=editor]) .editor-only { display: none !important; }
+body[data-page=editor] { overflow: hidden; }
+body[data-page=editor] main, body[data-page=editor] .projects-only, body[data-page=editor] #q { display: none !important; }
+/* Hidden with visibility, not display: the frame keeps its size, so the remote desktop inside is not resized to nothing. */
+#editor { position: fixed; inset: var(--editor-top, 0) 0 0; visibility: hidden; }
+body[data-page=editor] #editor { visibility: visible; }
+#editor iframe { display: block; width: 100%; height: 100%; border: 0; }
 </style>
 </head>
 <body>
@@ -516,6 +525,7 @@ body[data-page=finance] .projects-only, body[data-page=finance] #q { display: no
     <button data-p="aeman">Задачи aeman <span id="aemanCount"></span></button>
     <button data-p="docs">Статьи</button>
     <button data-p="finance">Финансы <span class="dot" id="finDue" style="display:none" title="Пора провести сверку"></span></button>
+    <button data-p="editor" style="display:none">Редактор</button>
   </div>
   <div class="summary projects-only" id="summary"></div>
   <div class="controls">
@@ -538,11 +548,13 @@ body[data-page=finance] .projects-only, body[data-page=finance] #q { display: no
       <option value="open">Больше открытых задач</option>
       <option value="name">По названию</option>
     </select>
+    <a class="editor-only small" id="editorLink" target="_blank" rel="noopener">Открыть в отдельной вкладке</a>
     <button class="btn" id="refresh" title="Пересканировать проекты, git и GitHub">Обновить</button>
     <button class="btn local-only" onclick="openPhone()" title="Подключить телефон к панели">Телефон</button>
   </div>
 </header>
 <main id="main"></main>
+<div id="editor"></div>
 <div class="overlay" id="overlay"><div class="panel" id="panel"></div></div>
 <div class="modal" id="phone"><div class="modal-box" id="phoneBox"></div></div>
 <div class="toast" id="toast"></div>
@@ -551,7 +563,7 @@ body[data-page=finance] .projects-only, body[data-page=finance] #q { display: no
 <script src="/static/finance.js"></script>
 <script>
 const AREAS = { code: "Код: дистрибутивы, продукты, инженерия", biz: "Бизнес, клиенты, медиа и обучение" };
-const S = { page: localStorage.getItem("page") || "projects", showHidden: { aeman: false, articles: false },
+const S = { page: localStorage.getItem("page") || "projects", editorUrl: null /* unknown until the first load */, showHidden: { aeman: false, articles: false },
   blocks: JSON.parse(localStorage.getItem("blocks") || '["code","biz"]').filter(b => b === "code" || b === "biz"), aeman: null, articles: null, focus: [], limits: null, openTasks: new Set(), projects: [], filter: "active", sort: "attention", q: "", detail: null, tab: "open", showAllDone: false, staleDays: 14, view: "overview" };
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -586,7 +598,7 @@ function toast(msg) {
 
 async function load() {
   const data = await api("/api/projects");
-  S.projects = data.projects; S.staleDays = data.stale_days; S.webTerminal = !!data.web_terminal;
+  S.projects = data.projects; S.staleDays = data.stale_days; S.webTerminal = !!data.web_terminal; S.editorUrl = data.editor_url || "";
   document.body.classList.toggle("remote", !!data.remote);
   render();
 }
@@ -612,7 +624,21 @@ function visible() {
   return list.sort(by);
 }
 
+const placeEditor = () => $("#editor").style.setProperty("--editor-top", $("header").offsetHeight + "px");
+/* The frame holds a live remote desktop: it is created on the first visit and only hidden afterwards. */
+function showEditor() {
+  $("#main").innerHTML = "";  // the page left behind is built anew on return
+  if (!S.editorUrl) return;
+  $("#editorLink").href = S.editorUrl;
+  placeEditor();
+  if ($("#editor iframe")) return;
+  const frame = document.createElement("iframe");
+  frame.title = "Редактор"; frame.allow = "clipboard-read; clipboard-write; fullscreen"; frame.src = S.editorUrl;
+  $("#editor").append(frame);
+}
+
 function render() {
+  if (S.page === "editor" && S.editorUrl === "") { S.page = "projects"; localStorage.setItem("page", "projects"); }
   const shown = S.projects.filter(p => !p.hidden);
   const active = shown.filter(p => !p.closed);
   $("#summary").innerHTML = `<span>Активных: <b>${active.length}</b></span>
@@ -625,7 +651,9 @@ function render() {
   $("#q").placeholder = S.page === "aeman" ? "Поиск по задачам" : "Поиск по проектам";
   [...$("#pages").children].forEach(b => b.classList.toggle("on", b.dataset.p === S.page));
   $("[data-p=aeman]").style.display = S.aeman && S.aeman.enabled === false ? "none" : "";
+  $("[data-p=editor]").style.display = S.editorUrl ? "" : "none";
   $("#aemanCount").textContent = S.aeman ? S.aeman.tasks.filter(t => !t.hidden).length : "";
+  if (S.page === "editor") { showEditor(); return; }
   if (S.page === "aeman") { $("#main").innerHTML = limitsBlock() + focusBlock() + aemanBlock(); return; }
   if (S.page === "docs") { if (!Docs.active() && !$(".docs-list")) Docs.render(); return; }
   if (S.page === "finance") { if (!$(".fin")) Fin.render(); return; }
@@ -1190,6 +1218,8 @@ async function revokeDevice(id) { await api("/api/devices/revoke", { id }); toas
 function closePhone() { $("#phone").classList.remove("on"); }
 $("#phone").addEventListener("click", e => { if (e.target.id === "phone") closePhone(); });
 
+// The header wraps to a different height on every page and width; the hidden editor keeps its last place.
+new ResizeObserver(() => { if (S.page === "editor") placeEditor(); }).observe($("header"));
 $("#pages").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   if (S.page === "docs" && b.dataset.p !== "docs") Docs.leave();
