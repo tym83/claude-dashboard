@@ -7,7 +7,18 @@ on:
     types: [submitted, dismissed]
 permissions: {}
 jobs:
+  # The panel's unittest tests run under pytest, so the verdict can tell a new
+  # test that reproduces a bug (fails on base, passes on head) from one that does not.
+  pytest:
+    permissions: {contents: read}
+    uses: tym83/agent-proof/.github/workflows/pytest.yml@534ca3b9cdf8473644973b30525b0c13f923d7f9 # v0.6.0
+    with:
+      test-path: tests
   verdict:
     name: agent-proof
+    needs: [pytest]
+    if: ${{ always() }}   # a skipped required check counts as passed
     permissions: {contents: read, pull-requests: read, actions: read}
-    uses: tym83/agent-proof/.github/workflows/acceptance.yml@5583b0ebf2e1b241ada54df3623ebbbe07bc5b05 # v0.3.0
+    uses: tym83/agent-proof/.github/workflows/acceptance.yml@534ca3b9cdf8473644973b30525b0c13f923d7f9 # v0.6.0
+    with:
+      pytest-tests: agent-proof-pytest
