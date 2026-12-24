@@ -249,6 +249,10 @@ body[data-page=aeman] .projects-only, body[data-page=docs] .projects-only, body[
 .dk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
 .dk-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; cursor: pointer; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 5px; }
 .dk-card:hover { border-color: var(--ink-3); }
+.dk-card { position: relative; }
+a.dk-open { display: block; color: inherit; text-decoration: none; }
+a.dk-open::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.dk-card button, .dk-card a:not(.dk-open), .dk-card input { position: relative; z-index: 1; }
 .dk-top { display: flex; justify-content: space-between; align-items: center; }
 .dk-stage { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--chip); color: var(--ink-2); }
 .st-idea .dk-stage { background: var(--chip); }
@@ -265,6 +269,10 @@ body[data-page=aeman] .projects-only, body[data-page=docs] .projects-only, body[
 .dk-note { color: var(--ink-2); font-size: 12px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .dk-path { font: 11px/1.4 "SF Mono", Menlo, monospace; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dk-pubhead { margin-top: 28px; }
+.dk-hidden { margin-top: 28px; }
+.dk-hidden summary { cursor: pointer; font-weight: 600; }
+.dk-hidden summary span { font-weight: 400; }
+.dk-hrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .dk-icons { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; margin-top: 3px; }
 .dk-lang, .dk-site { font-size: 10px; font-weight: 700; border: 1px solid var(--line); color: var(--ink-3); border-radius: 6px; padding: 1px 5px; text-decoration: none; min-width: 20px; text-align: center; }
 .dk-lang.on { color: var(--ink); border-color: var(--ink-3); }
@@ -306,6 +314,7 @@ body[data-page=aeman] .projects-only, body[data-page=docs] .projects-only, body[
 .t-code .src, .t-table .src { color: #4b6b2f; white-space: pre; overflow-x: auto; }
 .t-img .src { color: var(--ink-3); }
 .img-miss { margin-top: 6px; padding: 10px 12px; border: 1px dashed var(--stale); color: var(--stale); border-radius: 6px; font: 13px/1.4 -apple-system, sans-serif; }
+.pics .cap { display: block; margin-top: 4px; color: var(--ink-2); font: 13px/1.4 -apple-system, sans-serif; }
 .pics img { display: block; max-width: 100%; max-height: 520px; margin-top: 6px; border-radius: 6px; border: 1px solid var(--line); }
 .src .mk { color: #b0763a; }
 .src .ic { color: #4b6b2f; }
@@ -589,7 +598,7 @@ function toast(msg) {
 
 async function load() {
   const data = await api("/api/projects");
-  S.projects = data.projects; S.staleDays = data.stale_days; S.editorUrl = data.editor_url || "";
+  S.projects = data.projects; S.staleDays = data.stale_days; S.webTerminal = !!data.web_terminal; S.editorUrl = data.editor_url || "";
   document.body.classList.toggle("remote", !!data.remote);
   render();
 }
@@ -837,8 +846,9 @@ function card(p) {
   </article>`;
 }
 
-async function openDetail(id, view) {
+async function openDetail(id, view, sid) {
   S.tab = "open"; S.showAllDone = false; S.view = view || "overview";
+  C.force = sid || null;  // open the chat on this session, e.g. the one an article task went to
   if (location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
   $("#overlay").classList.add("on");
   $("#panel").innerHTML = `<div class="panel-head"><h2>Загрузка…</h2></div>`;
@@ -993,15 +1003,16 @@ function chatView(p) {
 async function startChat() {
   stopChat();
   const p = S.detail;
-  const data = await api(`/api/projects/${p.id}/chat/sessions`);
+  const force = C.force; C.force = null;
+  const data = await api(`/api/projects/${p.id}/chat/sessions` + (force ? "?include=" + force : ""));
   C.sessions = data.sessions;
-  if (!C.sid || !C.sessions.some(s => s.id === C.sid) || C.pid !== p.id) {
-    // The conversation you were in last time, then this project's own panel chat,
-    // then a terminal session of the project, else a new chat.
+  if (force && C.sessions.some(s => s.id === force)) C.sid = force;
+  else if (!C.sid || !C.sessions.some(s => s.id === C.sid) || C.pid !== p.id) {
+    // The session running in the project's terminal, then the conversation you picked
+    // last time, then this project's own panel chat, else a new chat.
     const saved = localStorage.getItem("chat:" + p.id);
     const live = C.sessions.find(s => s.live);
-    C.sid = saved !== null && (saved === "" || C.sessions.some(s => s.id === saved)) ? saved
-      : p.chat_session || (live ? live.id : "");
+    C.sid = live ? live.id : saved && C.sessions.some(s => s.id === saved) ? saved : p.chat_session || "";
   }
   C.pid = p.id; C.offset = -1; C.messages = [];
   renderChat(true);
@@ -1038,10 +1049,13 @@ async function pollChat() {
 function renderStatus() {
   const s = C.sessions.find(x => x.id === C.sid);
   const st = $("#chatStatus"); if (!st) return;
-  st.innerHTML = C.busy ? `<span class="dot"></span> Claude работает…${C.queued ? ` · в очереди: ${C.queued}` : ""}` : (s && s.live ? "Сессия открыта в терминале — сообщение будет набрано в её вкладке" : C.sid ? "Ответ придёт сюда" : "");
+  const term = s && s.url ? ` <a href="${esc(s.url)}" target="_blank" rel="noopener">открыть терминал «${esc(s.tmux)}»</a>` : "";
+  st.innerHTML = (C.busy ? `<span class="dot"></span> Claude работает…${C.queued ? ` · в очереди: ${C.queued}` : ""}` : (s && s.live ? "Сессия открыта в терминале — сообщение будет набрано в ней" : C.sid ? "Ответ придёт сюда" : "")) + term;
   const hint = $("#chatHint");
   if (hint) hint.textContent = s && s.live
-    ? "Это живая сессия из Terminal: вы видите её переписку, а ваше сообщение набирается в её вкладке. Если Claude там спросит разрешение — ответьте в терминале."
+    ? "Это живая сессия в терминале: здесь видна её переписка, а ваше сообщение набирается в ней. Если Claude спросит разрешение, ответьте в терминале."
+    : S.webTerminal
+    ? "Сообщение уйдёт в терминал проекта: если там уже работает Claude, оно будет набрано в нём, иначе Claude запустится там с этой сессией."
     : "Claude работает в фоне, без терминала, в обычном режиме разрешений. Переписка сохраняется — её можно продолжить и отсюда, и через «Открыть проект».";
 }
 
@@ -1103,11 +1117,11 @@ async function sendChat() {
     localStorage.setItem("chat:" + S.detail.id, r.session);
     if (!C.sid || C.sid !== r.session) {
       C.sid = r.session; C.offset = -1; C.messages = [];
-      const data = await api(`/api/projects/${S.detail.id}/chat/sessions`); C.sessions = data.sessions;
+      const data = await api(`/api/projects/${S.detail.id}/chat/sessions?include=${r.session}`); C.sessions = data.sessions;
       renderChat(true);
     }
     C.busy = true; renderStatus();
-    if (r.via === "terminal") toast("Набрал сообщение во вкладке терминала");
+    if (r.via === "terminal") toast(r.started ? `Claude запущен в терминале «${r.tmux}»` : r.tmux ? `Набрал сообщение в терминале «${r.tmux}»` : "Набрал сообщение во вкладке терминала");
     if (r.via === "queued") { C.queued = r.queued; toast("Claude ещё отвечает на прошлое сообщение — это уйдёт сразу следом"); }
   } catch (e) { toast("Не отправилось: " + e.message); }
   finally { C.sending = false; const b = $("#chatSend"); if (b) b.disabled = false; }
@@ -1155,15 +1169,19 @@ async function setHidden(id, hidden) {
 }
 async function openProject(id, btn) {
   const label = btn.textContent; btn.disabled = true; btn.textContent = "Открываю…";
+  // The browser lets a click open a tab only right away, not after the request returns.
+  const tab = S.webTerminal ? window.open("about:blank", "_blank") : null;
   try {
     const r = await api(`/api/projects/${id}/open`, {});
     if (!r.ok) throw new Error(r.error);
-    const place = r.where === "window" ? "в новом окне Terminal" : "в новой вкладке Terminal";
-    toast(r.action === "focused" ? `Переключил на вкладку ${r.title || r.tty}`
+    if (r.url && tab) tab.location = r.url; else if (tab) tab.close();
+    const place = r.where === "tmux" ? "в веб-терминале" : r.where === "window" ? "в новом окне Terminal" : "в новой вкладке Terminal";
+    if (r.where === "tmux" && r.action === "focused") toast(`Открыл сессию «${r.title || r.tmux}» в веб-терминале`);
+    else toast(r.action === "focused" ? `Переключил на вкладку ${r.title || r.tty}`
       : r.action === "resumed" ? `Продолжил последнюю сессию проекта ${place}${r.title ? ": «" + r.title + "»" : ""}`
       : `Запустил новую сессию Claude ${place}: она соберёт сводку по проекту`);
     setTimeout(load, 4000);
-  } catch (e) { toast("Не получилось: " + e.message); }
+  } catch (e) { if (tab) tab.close(); toast("Не получилось: " + e.message); }
   finally { btn.disabled = false; btn.textContent = label; }
 }
 

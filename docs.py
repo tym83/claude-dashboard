@@ -4,7 +4,8 @@ publications and the work stage, plus tasks for the project's Claude session.
 The text lives in the project's own Markdown files; the panel only keeps the
 registry (which files make up an article, where it is published, comments) in
 ~/.claude-dashboard/docs.json. Articles are found in the "Статьи" sections of
-the roadmaps; any other file can be added by path.
+the roadmaps and as article*.md files changed recently in the project folders;
+any other file can be added by path.
 """
 import hashlib
 import json
@@ -26,7 +27,13 @@ STAGES = {
     "ready": "Готова", "published": "Опубликована",
 }
 API = "http://127.0.0.1:7733"
-PATH_RE = re.compile(r"(~/(?:\{[^}\s]*\}|[^\s,;)«»\"'])+|(?<![\w/])[\w.{},-]+(?:/[\w.{},-]+)+/?|[\w.{},-]+\.md\b)")
+PATH_RE = re.compile(r"(~/(?:\{[^}\s]*\}|[^\s,;)«»\"'])+|(?<![\w/])[\w.{},-]+(?:/[\w.{},-]+)+/?|[\w.{},-]+\.md\b|(?<![\w/.])[\w{},-][\w.{},-]*/(?=[\s,;)]|$))")
+# Files and folders the project scan looks at: article.ru.md, article.md, article-notes.ru.md and the like.
+ARTICLE_FILE = re.compile(r"^article[\w.-]*\.md$", re.I)
+NOTES_FILE = re.compile(r"notes|idea|plan", re.I)
+SKIP_DIRS = {"node_modules", "dist", "build", "vendor", "wt", "worktrees", "tmp", "_site", "public"}
+SCAN_DEPTH = 5
+RECENT_DAYS = 7
 NOT_ARTICLES = {"README.MD", "README.RU.MD", "DESIGN.MD", "DESIGN.RU.MD", "CLAUDE.MD", "BACKLOG.MD", "AGENTS.MD", "SESSION_LOG.MD", "HANDOFF.MD", "CHANGELOG.MD"}
 
 
@@ -174,6 +181,7 @@ class Docs:
         self.task_dir = data_dir / "docs" / "tasks"
         self.backup_dir = data_dir / "docs" / "backup"
         self.lock = threading.RLock()
+        self._scan, self._scan_at = {}, 0
         try:
             self.data = json.loads(self.path.read_text())
         except (OSError, ValueError):
@@ -185,6 +193,55 @@ class Docs:
         os.replace(tmp, self.path)
 
     # ---------- registry ----------
+
+    def scan_files(self, dash, known):
+        """Article files that sessions wrote in project folders without naming them in a roadmap:
+        any article*.md changed in the last RECENT_DAYS days, one card per folder."""
+        now = time.time()
+        if now - self._scan_at < 60:
+            return self._scan
+        out = {}
+        for pid, proj in list(dash.projects.items()):
+            home = proj.get("home")
+            if proj.get("closed") or not home or not Path(home).is_dir() or Path(home) == HOME:
+                continue
+            try:
+                roadmap = Path(proj["backlog"]).read_text(errors="replace") if proj.get("backlog") else ""
+            except OSError:
+                roadmap = ""
+            for root, dirs, files in os.walk(home):
+                depth = Path(root).relative_to(home).parts
+                dirs[:] = [] if len(depth) >= SCAN_DEPTH else [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
+                names = [f for f in files if ARTICLE_FILE.match(f)]
+                if not names:
+                    continue
+                folder = Path(root)
+                if folder.name == "en":
+                    continue  # a translation next to its Russian original
+                paths = [folder / n for n in names]
+                if any(str(x) in known for x in paths):
+                    continue
+                if now - max(x.stat().st_mtime for x in paths) > RECENT_DAYS * 86400:
+                    continue
+                short = "~/" + str(folder.relative_to(HOME)) if folder.is_relative_to(HOME) else str(folder)
+                if short in roadmap or str(folder.relative_to(home)) in roadmap:
+                    continue  # the roadmap already names this article, e.g. as published
+                f = next((folder / n for n in ("article.ru.md", "article.md") if n in names), None) or \
+                    max(paths, key=lambda x: x.stat().st_size)
+                ru, en = pair_paths(f)
+                did = digest(str(ru))
+                try:
+                    title = title_of(f.read_text(errors="replace")) or folder.name
+                except OSError:
+                    continue
+                d = {"id": did, "project": pid, "item": None, "ru": str(ru), "en": str(en), "title": title,
+                     "note": f"Найдена в папке проекта: {short}", "status_hint": None,
+                     "published": {}, "comments": [], "discovered": True}
+                if NOTES_FILE.search(f.name):
+                    d["stage"] = "idea"
+                out[did] = d
+        self._scan, self._scan_at = out, now
+        return out
 
     def discover(self, dash):
         """Articles named in the roadmaps that are not registered yet."""
@@ -202,13 +259,26 @@ class Docs:
                     continue
             key = f"{a['project']}:{a['item']}"
             if key in known_items:
+                if ru:
+                    self.attach_file(key, ru, en)
                 continue
             did = digest(ru or key)
             m = re.search(r"«([^»]+)»", a["text"])
             out[did] = {"id": did, "project": a["project"], "item": key, "ru": ru, "en": en,
                         "title": (m.group(1) if m else a["text"].split(" — ")[0])[:200], "note": a["text"],
                         "status_hint": a["status"], "published": {}, "comments": [], "discovered": True}
+        known |= {d.get("ru") for d in out.values()} | {d.get("en") for d in out.values()}
+        for k, v in self.scan_files(dash, known).items():
+            out.setdefault(k, v)
         return out
+
+    def attach_file(self, item, ru, en):
+        """A registered article that had no file yet gets the one its roadmap line now names."""
+        with self.lock:
+            for d in self.data.values():
+                if d.get("item") == item and not any(d.get(k) and Path(d[k]).is_file() for k in ("ru", "en")):
+                    d["ru"], d["en"] = ru, en
+                    self.save()
 
     def all(self, dash):
         with self.lock:
@@ -305,6 +375,21 @@ class Docs:
         job = d.get("job")
         if not job:
             return False
+        if job.get("released"):
+            return False
+        # A translation is done once its file appeared after the task was sent: the session
+        # that took it may stay busy with other work for hours and must not lock the article.
+        kind = job.get("kind", "")
+        if kind.startswith("translate-"):
+            p = lang_path(d, kind.split("-", 1)[1])
+            if p and Path(p).is_file() and Path(p).stat().st_mtime > job.get("at", 0):
+                return False
+        # A comments job is over once the session has answered every comment it was given,
+        # even if that session stays busy with other work.
+        ids = set(job.get("comments") or [])
+        if job.get("kind") == "comments" and ids and all(
+                c.get("status") == "done" for c in d.get("comments", []) if c.get("id") in ids):
+            return False
         sid = job.get("sid")
         if dash.runner.busy(sid):
             return True
@@ -336,6 +421,8 @@ class Docs:
             return "ready" if d.get("status_hint") == "ready" else "idea"
         if d.get("status_hint") == "ready":
             return "ready"
+        if d.get("status_hint") == "planned" and NOTES_FILE.search(Path(ru or en).name):
+            return "idea"  # only notes for an article that is not written yet
         if d.get("comments") or d.get("edited"):
             return "review"
         return "draft"
@@ -406,7 +493,9 @@ class Docs:
         path = self.task_dir / f"{did}-{kind}-{int(time.time())}.md"
         path.write_text("\n".join(lines) + "\n")
         sid = self.author_session(dash, d)
-        if sid:
+        if getattr(dash, "terminal", None) == "tmux":
+            pass  # the project's terminal takes the task: dash.terminal_send picks or starts the session
+        elif sid:
             if session_status(sid) is None and recently_active(sid):
                 return {"ok": False, "error": "сессия, в которой писалась статья, сейчас работает не в терминале. "
                                               "Дождитесь, пока она закончит, и отправьте снова"}
@@ -419,7 +508,7 @@ class Docs:
         if not res.get("ok"):
             return res
         job = {"kind": kind, "sid": res["session"], "via": res.get("via"), "at": time.time(), "task": str(path),
-               "comments": list(comment_ids)}
+               "comments": list(comment_ids), "tmux": res.get("tmux"), "url": res.get("url")}
 
         def fn(x):
             x["job"] = job
@@ -427,7 +516,7 @@ class Docs:
                 if c["id"] in comment_ids:
                     c["status"] = "sent"
         self.update(dash, did, fn)
-        return {"ok": True, "via": res.get("via"), "session": res["session"]}
+        return {"ok": True, "via": res.get("via"), "session": res["session"], "tmux": res.get("tmux"), "url": res.get("url")}
 
     def author_session(self, dash, d):
         """The Claude session that last wrote one of the article's files: it knows the article best."""

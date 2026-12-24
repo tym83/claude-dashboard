@@ -9,7 +9,7 @@ const Docs = (() => {
 
   async function loadList() {
     const r = await api("/api/docs");
-    D.list = r.docs; D.sites = r.sites; D.stages = r.stages; D.projects = r.projects; D.home = r.home;
+    D.list = r.docs; D.hidden = r.hidden || []; D.sites = r.sites; D.stages = r.stages; D.projects = r.projects; D.home = r.home;
   }
 
   /* ---------------- list ---------------- */
@@ -36,11 +36,11 @@ const Docs = (() => {
       const open = d.comments.filter(c => c.status === "open").length;
       const starred = inFocus("doc", d.id) || (d.item && inFocus("article", d.item));
       const paths = [d.ru.path && (d.ru.exists ? d.ru.path : null), d.en.path && (d.en.exists ? d.en.path : null)].filter(Boolean);
-      return `<div class="dk-card st-${d.stage}" onclick="Docs.cardClick(event, '${d.id}')" onauxclick="Docs.cardClick(event, '${d.id}')" onmousedown="if (event.button === 1) event.preventDefault()">
+      return `<div class="dk-card st-${d.stage}">
         <div class="dk-top"><span class="dk-stage">${esc(D.stages[d.stage])}</span>
           <span class="dk-btns"><button class="x-btn pin ${starred ? "on" : ""}" title="В фокус сегодня" onclick="event.stopPropagation(); Docs.star('${d.id}')">${starred ? "★" : "☆"}</button>
           <button class="x-btn" title="Убрать с панели" onclick="event.stopPropagation(); Docs.hide('${d.id}')">×</button></span></div>
-        <div class="dk-title">${esc(d.title)}</div>
+        <a class="dk-title dk-open" href="#doc/${d.id}" onclick="Docs.cardClick(event, '${d.id}')">${esc(d.title)}</a>
         ${d.ru.title && d.en.title ? `<div class="dk-sub">${esc(d.en.title)}</div>` : ""}
         <div class="dk-proj"><a href="#" title="Открыть карточку проекта" onclick="event.preventDefault(); event.stopPropagation(); openDetail('${d.project}')">${esc(d.project_title)}</a>${d.mtime ? " · правка " + date(d.mtime) : ""}</div>
         ${d.note && d.note !== d.title ? `<div class="dk-note" title="Пункт роадмапа">${md(d.note)}</div>` : ""}
@@ -57,6 +57,8 @@ const Docs = (() => {
       <div id="dkAdd"></div>
       ${D.stageFilter !== "published" ? `<div class="dk-grid">${live.map(card).join("") || `<p class="muted">Статей в работе нет</p>`}</div>` : ""}
       ${done.length ? `<h2 class="area-title dk-pubhead">Опубликованные <span>${done.length}</span></h2><div class="dk-grid">${done.map(card).join("")}</div>` : ""}
+      ${D.hidden.length ? `<details class="dk-hidden"><summary>Убранные с панели <span>${D.hidden.length}</span></summary>
+        ${D.hidden.map(h => `<div class="dk-hrow"><span>${esc(h.title)}</span> <button class="btn" onclick="Docs.unhide('${h.id}')">Вернуть</button></div>`).join("")}</details>` : ""}
       </section>`;
   }
 
@@ -77,7 +79,7 @@ const Docs = (() => {
     if (/^#\s/.test(t)) return "h1";
     if (/^##\s/.test(t)) return "h2";
     if (/^###+\s/.test(t)) return "h3";
-    if (/^(!\[[^\]]*\]\([^)]+\)\s*)+$/.test(t.trim())) return "img";
+    if (/^(!\[[^\]]*\]\([^)\s]+(?:\s+"[^"]*")?\)\s*)+$/.test(t.trim())) return "img";
     if (/^\s*([-*+]|\d+\.)\s/.test(t)) return "list";
     if (/^>/.test(t)) return "quote";
     if (/^\|/.test(t)) return "table";
@@ -93,7 +95,7 @@ const Docs = (() => {
       .replace(/^(&gt;\s?)/gm, `<span class="mk">$1</span>`)
       .replace(/(`[^`\n]+`)/g, `<span class="ic">$1</span>`)
       .replace(/(\*\*[^*\n]+\*\*)/g, `<span class="em">$1</span>`)
-      .replace(/(!?\[)([^\]\n]*)(\]\()([^)\s]+)(\))/g, `<span class="mk">$1</span><span class="lnk">$2</span><span class="mk">$3</span><span class="url">$4</span><span class="mk">$5</span>`);
+      .replace(/(!?\[)([^\]\n]*)(\]\()([^)\s]+)((?:\s+&quot;[^"\n]*?&quot;)?\))/g, `<span class="mk">$1</span><span class="lnk">$2</span><span class="mk">$3</span><span class="url">$4</span><span class="mk">$5</span>`);
   }
   function imgUrl(src) {
     if (/^https?:/.test(src)) return src;
@@ -101,8 +103,8 @@ const Docs = (() => {
   }
   function blockHtml(t, i) {
     const type = blockType(t, i);
-    const pics = type === "img" ? `<span class="pics" contenteditable="false">${[...t.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g)]
-      .map(m => `<img src="${esc(imgUrl(m[2]))}" alt="${esc(m[1])}" loading="lazy" onerror="this.outerHTML='<div class=&quot;img-miss&quot;>Картинка не загрузилась: файла нет по этому адресу</div>'">`).join("")}</span>` : "";
+    const pics = type === "img" ? `<span class="pics" contenteditable="false">${[...t.matchAll(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g)]
+      .map(m => `<img src="${esc(imgUrl(m[2]))}" alt="${esc(m[1])}" loading="lazy" onerror="this.outerHTML='<div class=&quot;img-miss&quot;>Картинка не загрузилась: файла нет по этому адресу</div>'">${m[3] ? `<span class="cap">${esc(m[3])}</span>` : ""}`).join("")}</span>` : "";
     // The whole document is one editable field, as in a text editor: paragraphs can be joined,
     // split and selected together. Images are non-editable islands under their Markdown line.
     return `<div class="blk t-${type}"><span class="src">${inline(t, type)}</span>${pics}</div>`;
@@ -134,11 +136,12 @@ const Docs = (() => {
   }
 
   /* ---------------- editor ---------------- */
-  // Plain click opens the article here; a middle click or Ctrl/Cmd-click opens it in a new browser tab.
+  // The card title is a real link stretched over the card, so the browser opens it in a new tab
+  // on a middle click, Ctrl/Cmd-click or from the context menu; a plain click opens it in place.
   function cardClick(e, id) {
-    if (e.target.closest("button, a, input")) return;
-    if (e.button === 1 || e.ctrlKey || e.metaKey) { window.open(location.pathname + "#doc/" + id, "_blank"); return; }
-    if (e.button === 0) open(id);
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    open(id);
   }
   async function open(id, lang) {
     if (!D.list) await loadList();
@@ -182,8 +185,11 @@ const Docs = (() => {
     const j = D.doc.job, l = D.doc.last_job;
     const what = k => ({ comments: "правки по комментариям", publish: "публикация", draft: "черновик", announce: "анонс", "translate-en": "перевод на английский", "translate-ru": "перевод на русский", opennet: "новость для OpenNet" })[k]
       || (k.startsWith("publish-") ? "публикация: " + (D.sites[k.slice(8)] || k) : k);
-    if (j && D.doc.stage === "agent") return `<div class="dk-job run">Нейросеть работает: ${esc(what(j.kind))}… <a href="#" onclick="Docs.chat(); return false">чат проекта</a></div>`;
-    if (l) return `<div class="dk-job">Последнее задание — ${esc(what(l.kind))}, ${dateTime(l.done_at)}. <a href="#" onclick="Docs.chat(); return false">Ответ в чате проекта</a></div>`;
+    // Where the task went: the terminal it runs in and the same session's log in the panel.
+    const where = x => (x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">открыть терминал «${esc(x.tmux)}»</a> · ` : "")
+      + `<a href="#" onclick="Docs.chat('${esc(x.sid || "")}'); return false">${x.url ? "переписка в панели" : "переписка этой сессии"}</a>`;
+    if (j && D.doc.stage === "agent") return `<div class="dk-job run">Нейросеть работает: ${esc(what(j.kind))}… ${where(j)} · <a href="#" onclick="Docs.release(); return false">снять блокировку</a></div>`;
+    if (l) return `<div class="dk-job">Последнее задание — ${esc(what(l.kind))}, ${dateTime(l.done_at)}. ${where(l)}</div>`;
     return "";
   }
   function renderEditor() {
@@ -342,7 +348,7 @@ const Docs = (() => {
     try { await flush(); var r = await api(`/api/doc/${D.doc.id}/${path}`, body); }
     finally { D.sending = false; }
     if (!r.ok) { renderEditor(); return toast(r.error || "Не получилось"); }
-    toast(okMsg + (r.via === "terminal" ? " — в открытую сессию проекта в терминале" : " — в фоновую сессию проекта"));
+    toast(okMsg + (r.tmux ? ` — в терминал «${r.tmux}»` : r.via === "terminal" ? " — в открытую сессию проекта в терминале" : " — в фоновую сессию проекта"));
     D.menu = null; await reload();
   }
   const send = () => task("send", {}, "Правки отправлены");
@@ -413,8 +419,10 @@ const Docs = (() => {
       else { S.focus = (await api("/api/focus/add", { type: "doc", ref: id, text: d.title })).focus; toast("Добавлено в фокус сегодня"); }
       renderList();
     },
-    async hide(id) { await api(`/api/doc/${id}/hide`, {}); await loadList(); renderList(); },
-    chat() { if (D.doc) openDetail(D.doc.project, "chat"); },
+    async hide(id) { await api(`/api/doc/${id}/hide`, {}); await loadList(); renderList(); toast("Статья убрана. Вернуть её можно в списке «Убранные с панели» внизу"); },
+    async unhide(id) { await api(`/api/doc/${id}/unhide`, {}); await loadList(); renderList(); },
+    chat(sid) { if (D.doc) openDetail(D.doc.project, "chat", sid || (D.doc.job || D.doc.last_job || {}).sid); },
+    async release() { if (!D.doc) return; await api(`/api/doc/${D.doc.id}/release`, {}); open(D.doc.id); toast("Блокировка снята, статью можно править"); },
     addForm() {
       $("#dkAdd").innerHTML = `<div class="dk-menu"><b>Добавить статью</b>
         <select id="addProj">${D.projects.map(p => `<option value="${p.id}">${esc(p.title)}</option>`).join("")}</select>

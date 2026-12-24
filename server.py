@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -42,11 +43,18 @@ DATA_DIR = Path(os.environ.get("CLAUDE_DASH_DATA", HOME / ".claude-dashboard"))
 STATE_FILE = DATA_DIR / "state.json"
 GH_CACHE_FILE = DATA_DIR / "github-cache.json"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-HOST = "127.0.0.1"
+HOST = os.environ.get("CLAUDE_DASH_HOST", "127.0.0.1")
 PORT = int(os.environ.get("CLAUDE_DASH_PORT", "7733"))
 STALE_SECONDS = 14 * 24 * 3600
 LOCAL_SCAN_INTERVAL = 90
 GH_REFRESH_INTERVAL = 30 * 60
+# Where Claude sessions run: Terminal.app tabs on macOS, tmux sessions elsewhere.
+TERMINAL = os.environ.get("CLAUDE_DASH_TERMINAL") or ("terminal-app" if sys.platform == "darwin" else "tmux")
+# Web terminal that attaches to a tmux session; the session name is appended to this URL.
+# Host names a reverse proxy serves the panel under (comma-separated); the proxy does the sign-in.
+PUBLIC_HOSTS = {h.strip() for h in os.environ.get("CLAUDE_DASH_PUBLIC_HOSTS", "").split(",") if h.strip()}
+WEB_TERMINAL_URL = os.environ.get("CLAUDE_DASH_TERMINAL_URL", "")
+NO_TTY = ("??", "?", "")
 APK_URL = "https://github.com/tym83/claude-dashboard-android/releases/latest/download/claude-dashboard.apk"
 
 def env_list(name, default):
@@ -193,7 +201,7 @@ CODE_WORDS = re.compile(r"(?<!kuber)netes|kuberoot|kubepkg|дистрибути�
 CODE_IDS = {"project_infra_tomorrow_movement"}
 
 
-ARTICLE_WORDS = re.compile(r"стать[яиюей]|лонгрид|\barticle", re.I)
+ARTICLE_WORDS = re.compile(r"стать[яиюей]|лонгрид|анонс|\barticle", re.I)
 READY_WORDS = re.compile(r"готов[аыо]?\b|ждёт публикации|ждет публикации|на вычитке|на ревью|вычитан|свёрстан|сверстан", re.I)
 WORK_WORDS = re.compile(r"черновик(?!а нет)|пишется|в работе|написан|перевод|правк|дописать|доделать|часть \d", re.I)
 
@@ -535,7 +543,7 @@ class Sessions:
             except OSError:
                 continue
             tty = run(["ps", "-o", "tty=", "-p", str(pid)]).strip()
-            if not tty or tty == "??":
+            if tty in NO_TTY:
                 continue
             live[sid] = {"pid": pid, "tty": "/dev/" + tty, "status": info.get("status"),
                          "name": info.get("name"), "updated": (info.get("updatedAt") or 0) / 1000}
@@ -547,7 +555,7 @@ def headless_sessions():
     found = {}
     for line in run(["ps", "-axo", "pid=,tty=,command="]).splitlines():
         parts = line.split(None, 2)
-        if len(parts) < 3 or parts[1] != "??":
+        if len(parts) < 3 or parts[1] not in NO_TTY:
             continue
         if not re.match(r"(\S*/)?claude(\s|$)", parts[2]):
             continue
@@ -558,6 +566,40 @@ def headless_sessions():
 
 
 # ---------------------------------------------------------------- terminal
+#
+# Two backends with one interface: Terminal.app through AppleScript on macOS and
+# tmux on Linux, where the dashboard runs on a server and the browser reaches the
+# sessions through a web terminal (CLAUDE_DASH_TERMINAL_URL).
+
+def tmux(*args) -> str:
+    return run(["tmux", *args], timeout=10)
+
+
+def tmux_panes():
+    """tty -> (pane id, session name) of every tmux pane."""
+    panes = {}
+    for line in tmux("list-panes", "-a", "-F", "#{pane_tty}\t#{pane_id}\t#{session_name}").splitlines():
+        tty, pane, name = (line.split("\t") + ["", ""])[:3]
+        if tty:
+            panes[tty] = (pane, name)
+    return panes
+
+
+def tmux_name(text: str) -> str:
+    """A tmux session name: ASCII letters, digits, "-" and "_", as the web terminal accepts them."""
+    name = re.sub(r"[^A-Za-z0-9_-]+", "-", text.lower()).strip("-")[:40]
+    return name or "claude"
+
+
+def session_name(proj) -> str:
+    """The tmux session of a project is named after its folder: ~/projects/sankofa-media -> sankofa-media."""
+    home = proj.get("home")
+    return tmux_name(Path(home).name if home else proj["id"])
+
+
+def terminal_url(session: str) -> str:
+    return WEB_TERMINAL_URL + urllib.parse.quote(session) if WEB_TERMINAL_URL else ""
+
 
 def applescript(script: str) -> str:
     return run(["osascript", "-e", script], timeout=15)
@@ -568,6 +610,8 @@ def as_string(text: str) -> str:
 
 
 def terminal_tabs():
+    if TERMINAL == "tmux":
+        return {tty: name for tty, (_, name) in tmux_panes().items()}
     out = applescript('''tell application "Terminal"
 set out to ""
 repeat with w in windows
@@ -585,7 +629,12 @@ end tell''')
     return tabs
 
 
-def focus_tty(tty: str) -> bool:
+def focus_tty(tty: str):
+    """Bring the session's terminal forward. With tmux there is no window to raise:
+    the tmux session name is returned, and the browser opens it in the web terminal."""
+    if TERMINAL == "tmux":
+        pane = tmux_panes().get(tty)
+        return pane[1] if pane else ""
     out = applescript(f'''tell application "Terminal"
 repeat with w in windows
 repeat with t in tabs of w
@@ -622,6 +671,14 @@ def type_into_tty(tty: str, text: str) -> bool:
     if not claude_in_front(tty):
         return False
     line = " ".join(text.split())
+    if TERMINAL == "tmux":
+        pane = tmux_panes().get(tty)
+        if not pane:
+            return False
+        tmux("send-keys", "-t", pane[0], "-l", line)
+        time.sleep(0.4)
+        tmux("send-keys", "-t", pane[0], "Enter")
+        return True
     out = applescript(f'''tell application "Terminal"
 repeat with w in windows
 repeat with t in tabs of w
@@ -638,14 +695,23 @@ return "missing"''')
     return out.strip() == "ok"
 
 
-def launch_session(command: str) -> str:
+def launch_session(command: str, name: str = "claude") -> str:
     """Run a command in a new Terminal tab; fall back to a new window, never to an existing tab.
 
     Terminal's AppleScript cannot create tabs, so a new tab means pressing ⌘T. If another
     app is frontmost at that moment the keystroke lands there, and typing into "the selected
     tab" would hit a tab that already runs Claude. So the new tab is accepted only when its
     tty did not exist before and nothing runs in it; otherwise the command gets a new window.
+    With tmux the command starts in a new detached session; its name is returned as "tmux:<name>".
     """
+    if TERMINAL == "tmux":
+        existing = set(tmux("list-sessions", "-F", "#{session_name}").split())
+        base, n = tmux_name(name), 2
+        session = base
+        while session in existing:
+            session, n = f"{base}-{n}", n + 1
+        run(["tmux", "new-session", "-d", "-s", session, "-c", str(HOME), "bash", "-lc", command + "; exec bash"])
+        return "tmux:" + session if session in tmux("list-sessions", "-F", "#{session_name}").split() else ""
     out = applescript(f'''set cmd to {as_string(command)}
 tell application "Terminal"
 activate
@@ -684,6 +750,69 @@ end tell''')
     return out.strip()
 
 
+def launched_ok(where) -> bool:
+    return where in ("tab", "window") or str(where).startswith("tmux:")
+
+
+def launch_error() -> str:
+    return ("tmux не запустил сессию" if TERMINAL == "tmux"
+            else "Terminal не ответил (проверьте разрешение Automation)")
+
+
+def opened_in(where) -> dict:
+    """Where the session can be seen: a Terminal tab or window, or a tmux session and its web terminal."""
+    if TERMINAL == "tmux":
+        session = str(where).removeprefix("tmux:")
+        return {"where": "tmux", "tmux": session, "url": terminal_url(session)}
+    return {"where": where if where in ("tab", "window") else "tab"}
+
+
+def help_page() -> str:
+    """Cheat sheet for working on the server: every project with a link that opens its
+    session in the web terminal, then how tabs, files and the desktop work."""
+    import html
+    esc = html.escape
+    with DASH.lock:
+        projects = [p for p in DASH.projects.values() if not p["closed"]]
+    rows = []
+    for p in sorted(projects, key=lambda p: p["title"].lower()):
+        name = session_name(p)
+        url = terminal_url(name)
+        link = f'<a href="{esc(url)}" target="_blank">{esc(p["title"])}</a>' if url else esc(p["title"])
+        rows.append(f"<tr><td>{link}</td><td><code>{esc(name)}</code></td></tr>")
+    term = WEB_TERMINAL_URL.split("?")[0] if WEB_TERMINAL_URL else ""
+    return f"""<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Справка: работа на сервере</title>
+<style>body{{font:16px/1.55 -apple-system,system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;color:#1d1d1f}}
+h1{{font-size:1.6rem}}h2{{font-size:1.2rem;margin-top:2rem}}table{{border-collapse:collapse;width:100%}}
+td{{padding:.35rem .5rem;border-bottom:1px solid #eee}}code{{background:#f3f3f5;padding:.1rem .3rem;border-radius:4px}}
+a{{color:#0971eb;text-decoration:none}}a:hover{{text-decoration:underline}}kbd{{border:1px solid #ccc;border-radius:4px;padding:0 .3rem;font-size:.9em}}
+@media (prefers-color-scheme:dark){{body{{background:#1c1c1e;color:#eee}}td{{border-color:#333}}code{{background:#2c2c2e}}}}</style></head><body>
+<h1>Работа на сервере</h1>
+<p>Каждый проект живёт в своей сессии на сервере. Сессия работает, даже когда вкладка закрыта, поэтому её можно открыть
+с мака, а продолжить с телефона. Ссылка проекта открывает его сессию в веб-терминале; если сессии ещё нет, она
+создаётся, и в ней запускается Claude.</p>
+<h2>Проекты</h2>
+<table>{"".join(rows)}</table>
+<h2>Вкладки и переключение</h2>
+<p>Новая вкладка проекта — это новая вкладка браузера с адресом <code>{esc(term)}?arg=имя</code>; переключаются
+между проектами обычными вкладками браузера. Адрес без имени показывает все запущенные сессии и спрашивает, какую
+открыть, а новое имя создаёт новую сессию с Claude. Внутри одной вкладки список сессий открывает
+<kbd>Ctrl</kbd>+<kbd>B</kbd>, затем <kbd>S</kbd>: стрелками выбирается сессия, <kbd>Enter</kbd> переключает на неё.</p>
+<h2>С мака в Терминале</h2>
+<p>Команда <code>vm имя</code> открывает ту же сессию во вкладке Терминала, <code>vm</code> без имени показывает список,
+а имя дополняется клавишей <kbd>Tab</kbd>. Команда <code>vm-get</code> забирает файлы из папки загрузок сервера в
+<code>~/Downloads/from-vm</code>, а <code>vm-get файл</code> — один файл прямо в <code>~/Downloads</code>.</p>
+<h2>Адреса</h2>
+<p><a href="https://panel.agent.workshop.aenix.io">Панель проектов</a> показывает карточки, роадмапы и чат с Claude,
+а кнопка «Открыть проект» открывает его сессию в веб-терминале.
+<a href="https://desktop-tim.agent.workshop.aenix.io">Рабочий стол</a> нужен для Chrome: на нём входят на сайты, с которыми
+потом работают агенты, и смотрят, что делают браузеры агентов.
+<a href="https://files-tim.agent.workshop.aenix.io">Папка загрузок</a> открывает <code>~/Downloads</code> сервера:
+отсюда готовые файлы скачиваются на компьютер или телефон, а файлы для Claude загружаются на сервер.</p>
+</body></html>"""
+
+
 # ---------------------------------------------------------------- model
 
 class Dashboard:
@@ -695,6 +824,7 @@ class Dashboard:
         self.runner = chat.Runner(HOME, DATA_DIR / "chat-logs", on_answer=lambda sid, pid: self.note_answer(sid, pid),
                                   idle_hours=float(os.environ.get("CLAUDE_DASH_CHAT_IDLE_HOURS", "8")))
         self.docs = docs.Docs(DATA_DIR)
+        self.terminal = TERMINAL
         self.finance = finance.Store()
         self.asker = finance.Asker(self.finance, self.finance.path.parent / "asks.json")
         self.projects = {}
@@ -1039,15 +1169,15 @@ class Dashboard:
                 items = backlog.parse(proj["backlog"])["items"]
             except OSError:
                 continue
-            # A project with its own "Статьи" section lists every article there; elsewhere an article
-            # shows up as a next step that names one in its first words.
-            has_section = any(i["kind"] == "articles" for i in items)
+            # Articles live in the "Статьи" section, but sessions also put them in "Дальше" or "Ждёт":
+            # such a step counts when it names an article in its first words.
             overrides = self.state.data.get("article_status", {})
             for i in items:
                 if i["done"]:
                     continue
-                if i["kind"] != "articles" and (has_section or i["kind"] not in ("next", "waiting")
-                                                or not ARTICLE_WORDS.search(i["text"][:45])):
+                if i["kind"] != "articles" and (i["kind"] not in ("next", "waiting")
+                                                or not ARTICLE_WORDS.search(i["text"][:45])
+                                                or re.match(r"\W*после\b", i["text"], re.I)):
                     continue
                 key = f"{proj['id']}:{i['id']}"
                 out.append({"project": proj["id"], "project_title": proj["title"], "item": i["id"], "text": i["text"],
@@ -1152,8 +1282,10 @@ class Dashboard:
             order = {s["id"]: i for i, s in enumerate(card["session_list"])}
             live.sort(key=lambda s: (s["id"] not in launched, order.get(s["id"], 99)))
             target = live[0]
-            if focus_tty(target["tty"]):
-                return {"ok": True, "action": "focused", "tty": target["tty"], "title": target.get("tab_title")}
+            focused = focus_tty(target["tty"])
+            if focused:
+                return {"ok": True, "action": "focused", "tty": target["tty"], "title": target.get("tab_title"),
+                        **opened_in(focused)}
         # One project, one thread: if Claude is answering in the background right now, a second
         # session would work on the same files in parallel and neither would know about the other.
         own = card["chat_session"]
@@ -1180,11 +1312,11 @@ class Dashboard:
         if candidates:
             target = max(candidates, key=mtime)
             command = f"cd {sh_quote(str(HOME))} && claude --resume {target['id']}"
-            where = launch_session(command)
-            if where not in ("tab", "window"):
-                return {"ok": False, "error": "Terminal не ответил (проверьте разрешение Automation)"}
-            return {"ok": True, "action": "resumed", "where": where, "session": target["id"],
-                    "title": target.get("title")}
+            where = launch_session(command, session_name(card))
+            if not launched_ok(where):
+                return {"ok": False, "error": launch_error()}
+            return {"ok": True, "action": "resumed", "session": target["id"],
+                    "title": target.get("title"), **opened_in(where)}
         session_id = str(uuid.uuid4())
         prompt = (
             f"Проект «{card['title']}». Собери всю информацию по нему: memory-файл {card['file']}"
@@ -1195,11 +1327,11 @@ class Dashboard:
         )
         command = (f"cd {sh_quote(str(HOME))} && claude --session-id {session_id} "
                    f"-n {sh_quote(card['title'][:60])} {sh_quote(prompt)}")
-        where = launch_session(command)
-        if where not in ("tab", "window"):
-            return {"ok": False, "error": "Terminal не ответил (проверьте разрешение Automation)"}
+        where = launch_session(command, session_name(card))
+        if not launched_ok(where):
+            return {"ok": False, "error": launch_error()}
         self.state.update(lambda d: d["launched"].setdefault(pid, []).append(session_id))
-        return {"ok": True, "action": "launched", "where": where, "session": session_id}
+        return {"ok": True, "action": "launched", "session": session_id, **opened_in(where)}
 
     def backlog_of(self, pid):
         proj = self.projects.get(pid)
@@ -1249,15 +1381,86 @@ class Dashboard:
         self.state.update(lambda d: d["manual"].__setitem__(
             pid, [m for m in d["manual"].get(pid, []) if m["id"] != item_id]))
 
-    def chat_sessions(self, pid):
+    def terminal_send(self, pid, text, prefer=None):
+        """Give the text to Claude in the project's tmux session (the one `?arg=<folder>` opens).
+
+        In order: Claude already running in that tmux session gets the text typed in; the
+        preferred session, if it is open in another tmux session, gets it there; otherwise
+        Claude starts in the project's tmux session (a new window if the session exists),
+        resuming the preferred or the latest session of the project, with the text as its
+        first message. Nothing is started in the background."""
+        card = self.build(pid, full=True)
+        if not card:
+            return {"ok": False, "error": "unknown project"}
+        name = session_name(card)
+        running = Sessions.running()
+        panes = tmux_panes()
+
+        def typed(sid, tty, where):
+            if not type_into_tty(tty, text):
+                return None
+            return {"ok": True, "session": sid, "via": "terminal", **opened_in("tmux:" + where)}
+
+        here = [(sid, s["tty"]) for sid, s in running.items()
+                if panes.get(s["tty"], ("", ""))[1] == name and claude_in_front(s["tty"])]
+        here.sort(key=lambda x: x[0] != prefer)
+        for sid, tty in here:
+            res = typed(sid, tty, name)
+            if res:
+                return res
+        if prefer and prefer in running and running[prefer]["tty"] in panes:
+            res = typed(prefer, running[prefer]["tty"], panes[running[prefer]["tty"]][1])
+            if res:
+                return res
+        # Start Claude: resume the preferred session, else the project's latest one.
+        launched = self.state.get("launched", pid, [])
+        candidates = ([prefer] if prefer else []) + [
+            s["id"] for s in sorted(card["session_list"], key=lambda s: -(s.get("mtime") or 0))
+            if s.get("primary") or s["id"] in launched]
+        if card.get("chat_session"):
+            candidates.append(card["chat_session"])
+        target = next((c for c in candidates if c and chat.find_transcript(CLAUDE_DIR, c)), None)
+        if target and self.runner.owns(target) and not self.runner.stop(target):
+            return {"ok": False, "busy": True, "error": "эта сессия сейчас отвечает в фоне; дождитесь, пока она закончит"}
+        if target and (target in headless_sessions() or target in running):
+            return {"ok": False, "busy": True,
+                    "error": "эта сессия сейчас работает вне терминала проекта; дождитесь, пока она закончит"}
+        if target:
+            command = f"cd {sh_quote(str(HOME))} && claude --chrome --resume {target} {sh_quote(text)}"
+        else:
+            target = str(uuid.uuid4())
+            context = (f"Проект «{card['title']}». Память проекта: {card['file']}."
+                       + (f" Папка проекта: {card['home']}." if card.get("home") else "")
+                       + (f" Роадмап: {card['backlog_file']}." if card.get("backlog_file") else ""))
+            command = (f"cd {sh_quote(str(HOME))} && claude --chrome --session-id {target} "
+                       f"-n {sh_quote(card['title'][:60])} {sh_quote(context + chr(10) + chr(10) + text)}")
+            self.state.update(lambda d: d["launched"].setdefault(pid, []).append(target))
+        if name in tmux("list-sessions", "-F", "#{session_name}").split():
+            run(["tmux", "new-window", "-t", name + ":", "-c", str(HOME), "bash", "-lc", command + "; exec bash"])
+            where = "tmux:" + name
+        else:
+            where = launch_session(command, name)
+        if not launched_ok(where):
+            return {"ok": False, "error": launch_error()}
+        return {"ok": True, "session": target, "via": "terminal", "started": True, **opened_in(where)}
+
+    def chat_sessions(self, pid, include=None):
         card = self.build(pid, full=True)
         live = {s["id"]: s for s in card["live_sessions"]}
         result, seen = [], set()
         own = card["chat_session"]
+        panes = tmux_panes() if TERMINAL == "tmux" else {}
         for s in card["live_sessions"]:
+            pane = panes.get(s.get("tty"))
             result.append({"id": s["id"], "title": s.get("tab_title") or "сессия в терминале", "live": True,
-                           "status": s.get("status")})
+                           "status": s.get("status"), **({"tmux": pane[1], "url": terminal_url(pane[1])} if pane else {})})
             seen.add(s["id"])
+        if include and include not in seen and chat.find_transcript(CLAUDE_DIR, include):
+            running = Sessions.running().get(include)
+            pane = panes.get(running["tty"]) if running else None
+            result.append({"id": include, "title": "сессия, которой ушло задание", "live": bool(running),
+                           **({"tmux": pane[1], "url": terminal_url(pane[1])} if pane else {})})
+            seen.add(include)
         if own and own not in seen:
             result.append({"id": own, "title": "Чат с панели", "live": False})
             seen.add(own)
@@ -1313,8 +1516,14 @@ class Dashboard:
             return {"ok": False, "error": "эта сессия сейчас работает в фоне вне панели; дождитесь, пока она закончит"}
         if live:
             ok = type_into_tty(live["tty"], text)
+            pane = tmux_panes().get(live["tty"]) if TERMINAL == "tmux" else None
             return {"ok": ok, "session": sid, "via": "terminal",
+                    **(opened_in("tmux:" + pane[1]) if pane else {}),
                     **({} if ok else {"error": "во вкладке этой сессии Claude уже не работает или вкладка закрыта"})}
+        if TERMINAL == "tmux":
+            # On the server nothing runs in the background: the message goes to the project's
+            # tmux session, the one its web terminal opens, so the work can always be watched.
+            return self.terminal_send(pid, text, sid)
         card = self.build(pid, full=True)
         new = not sid or not chat.find_transcript(CLAUDE_DIR, sid)
         if not sid:
@@ -1426,7 +1635,7 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").split(":")[0]
         if self.remote:
             return bool(DASH.listener and host == DASH.listener.ip)
-        return host in ("127.0.0.1", "localhost")
+        return host in ("127.0.0.1", "localhost") or host in PUBLIC_HOSTS
 
     def device(self):
         """The paired device behind a remote request, or None."""
@@ -1460,6 +1669,8 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/"):
                 return self.send(401, {"error": "device not paired"})
             return self.send(401, UNPAIRED_PAGE, "text/html; charset=utf-8")
+        if path == "/help":
+            return self.send(200, help_page().encode(), "text/html; charset=utf-8")
         if path in ("/", "/index.html"):
             return self.send(200, (STATIC_DIR / "index.html").read_bytes(), "text/html; charset=utf-8")
         if path == "/static/qrcode.js" and not self.remote:
@@ -1467,13 +1678,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/projects":
             return self.send(200, {"projects": DASH.cards(), "scanned_at": DASH.scanned_at,
                                    "stale_days": STALE_SECONDS // 86400, "remote": self.remote,
+                                   "web_terminal": bool(TERMINAL == "tmux" and WEB_TERMINAL_URL),
                                    "editor_url": "" if self.remote else editor_url()})
         if path == "/static/docs.js":
             return self.send(200, (STATIC_DIR / "docs.js").read_bytes(), "text/javascript; charset=utf-8")
         if path == "/api/docs":
-            items = [DASH.docs.summary(DASH, d) for d in DASH.docs.all(DASH).values() if not d.get("hidden")]
+            every = DASH.docs.all(DASH).values()
+            items = [DASH.docs.summary(DASH, d) for d in every if not d.get("hidden")]
             items.sort(key=lambda d: -(d["mtime"] or 0))
-            return self.send(200, {"docs": items, "sites": docs.SITES, "stages": docs.STAGES, "home": str(Path.home()),
+            hidden = [{"id": d["id"], "title": d.get("title") or "без названия", "project": d.get("project")}
+                      for d in every if d.get("hidden")]
+            return self.send(200, {"docs": items, "hidden": hidden, "sites": docs.SITES, "stages": docs.STAGES, "home": str(Path.home()),
                                    "projects": [{"id": p["id"], "title": p["title"]} for p in DASH.cards() if not p["closed"]]})
         m = re.fullmatch(r"/api/doc/(\w+)(/file)?", path)
         if m:
@@ -1515,7 +1730,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "apk": APK_URL})
         m = re.fullmatch(r"/api/projects/([\w-]+)/chat/sessions", path)
         if m and m.group(1) in DASH.projects:
-            return self.send(200, {"sessions": DASH.chat_sessions(m.group(1))})
+            inc = self.query().get("include", "")
+            return self.send(200, {"sessions": DASH.chat_sessions(m.group(1), inc if re.fullmatch(r"[0-9a-f-]{36}", inc) else None)})
         m = re.fullmatch(r"/api/sessions/([0-9a-f-]{36})/log", path)
         if m:
             query = self.query()
@@ -1618,8 +1834,12 @@ class Handler(BaseHTTPRequestHandler):
                 D.update(DASH, did, lambda x: x.__setitem__("stage", body.get("stage") or None))
             elif action == "canonical" and (body.get("site") in docs.SITES or not body.get("site")):
                 D.update(DASH, did, lambda x: x.__setitem__("canonical", body.get("site") or None))
+            elif action == "release":
+                D.update(DASH, did, lambda x: x.get("job") and x["job"].__setitem__("released", True))
             elif action == "hide":
                 D.update(DASH, did, lambda x: x.__setitem__("hidden", True))
+            elif action == "unhide":
+                D.update(DASH, did, lambda x: x.pop("hidden", None))
             elif action == "send":
                 return self.send(200, D.send_comments(DASH, did, title))
             elif action == "translate":
