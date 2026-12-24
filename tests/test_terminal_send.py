@@ -73,14 +73,14 @@ class TerminalSend(unittest.TestCase):
         self.assertEqual(self.typed, [])
         launch = self.calls[-1]
         self.assertEqual(launch[:2], ["launch", "demo"])
-        self.assertIn("claude --resume author", launch[2])
+        self.assertIn("claude --chrome --resume author", launch[2])
         self.assertEqual((res["session"], res["tmux"], res["via"]), ("author", "demo", "terminal"))
 
     def test_new_window_when_project_session_has_no_claude(self):
         self.sessions = ["demo"]
         res = self.send()
         self.assertEqual(self.calls[-1][:4], ["tmux", "new-window", "-t", "demo:"])
-        self.assertIn("claude --resume old", self.calls[-1][-1])
+        self.assertIn("claude --chrome --resume old", self.calls[-1][-1])
         self.assertEqual(res["tmux"], "demo")
 
 

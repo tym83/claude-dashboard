@@ -1426,13 +1426,13 @@ class Dashboard:
             return {"ok": False, "busy": True,
                     "error": "эта сессия сейчас работает вне терминала проекта; дождитесь, пока она закончит"}
         if target:
-            command = f"cd {sh_quote(str(HOME))} && claude --resume {target} {sh_quote(text)}"
+            command = f"cd {sh_quote(str(HOME))} && claude --chrome --resume {target} {sh_quote(text)}"
         else:
             target = str(uuid.uuid4())
             context = (f"Проект «{card['title']}». Память проекта: {card['file']}."
                        + (f" Папка проекта: {card['home']}." if card.get("home") else "")
                        + (f" Роадмап: {card['backlog_file']}." if card.get("backlog_file") else ""))
-            command = (f"cd {sh_quote(str(HOME))} && claude --session-id {target} "
+            command = (f"cd {sh_quote(str(HOME))} && claude --chrome --session-id {target} "
                        f"-n {sh_quote(card['title'][:60])} {sh_quote(context + chr(10) + chr(10) + text)}")
             self.state.update(lambda d: d["launched"].setdefault(pid, []).append(target))
         if name in tmux("list-sessions", "-F", "#{session_name}").split():
