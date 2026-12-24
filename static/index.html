@@ -846,8 +846,9 @@ function card(p) {
   </article>`;
 }
 
-async function openDetail(id, view) {
+async function openDetail(id, view, sid) {
   S.tab = "open"; S.showAllDone = false; S.view = view || "overview";
+  C.force = sid || null;  // open the chat on this session, e.g. the one an article task went to
   if (location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
   $("#overlay").classList.add("on");
   $("#panel").innerHTML = `<div class="panel-head"><h2>Загрузка…</h2></div>`;
@@ -1002,15 +1003,16 @@ function chatView(p) {
 async function startChat() {
   stopChat();
   const p = S.detail;
-  const data = await api(`/api/projects/${p.id}/chat/sessions`);
+  const force = C.force; C.force = null;
+  const data = await api(`/api/projects/${p.id}/chat/sessions` + (force ? "?include=" + force : ""));
   C.sessions = data.sessions;
-  if (!C.sid || !C.sessions.some(s => s.id === C.sid) || C.pid !== p.id) {
-    // The conversation you were in last time, then this project's own panel chat,
-    // then a terminal session of the project, else a new chat.
+  if (force && C.sessions.some(s => s.id === force)) C.sid = force;
+  else if (!C.sid || !C.sessions.some(s => s.id === C.sid) || C.pid !== p.id) {
+    // The session running in the project's terminal, then the conversation you picked
+    // last time, then this project's own panel chat, else a new chat.
     const saved = localStorage.getItem("chat:" + p.id);
     const live = C.sessions.find(s => s.live);
-    C.sid = saved !== null && (saved === "" || C.sessions.some(s => s.id === saved)) ? saved
-      : p.chat_session || (live ? live.id : "");
+    C.sid = live ? live.id : saved && C.sessions.some(s => s.id === saved) ? saved : p.chat_session || "";
   }
   C.pid = p.id; C.offset = -1; C.messages = [];
   renderChat(true);
@@ -1047,10 +1049,13 @@ async function pollChat() {
 function renderStatus() {
   const s = C.sessions.find(x => x.id === C.sid);
   const st = $("#chatStatus"); if (!st) return;
-  st.innerHTML = C.busy ? `<span class="dot"></span> Claude работает…${C.queued ? ` · в очереди: ${C.queued}` : ""}` : (s && s.live ? "Сессия открыта в терминале — сообщение будет набрано в её вкладке" : C.sid ? "Ответ придёт сюда" : "");
+  const term = s && s.url ? ` <a href="${esc(s.url)}" target="_blank" rel="noopener">открыть терминал «${esc(s.tmux)}»</a>` : "";
+  st.innerHTML = (C.busy ? `<span class="dot"></span> Claude работает…${C.queued ? ` · в очереди: ${C.queued}` : ""}` : (s && s.live ? "Сессия открыта в терминале — сообщение будет набрано в ней" : C.sid ? "Ответ придёт сюда" : "")) + term;
   const hint = $("#chatHint");
   if (hint) hint.textContent = s && s.live
-    ? "Это живая сессия из Terminal: вы видите её переписку, а ваше сообщение набирается в её вкладке. Если Claude там спросит разрешение — ответьте в терминале."
+    ? "Это живая сессия в терминале: здесь видна её переписка, а ваше сообщение набирается в ней. Если Claude спросит разрешение, ответьте в терминале."
+    : S.webTerminal
+    ? "Сообщение уйдёт в терминал проекта: если там уже работает Claude, оно будет набрано в нём, иначе Claude запустится там с этой сессией."
     : "Claude работает в фоне, без терминала, в обычном режиме разрешений. Переписка сохраняется — её можно продолжить и отсюда, и через «Открыть проект».";
 }
 
@@ -1112,11 +1117,11 @@ async function sendChat() {
     localStorage.setItem("chat:" + S.detail.id, r.session);
     if (!C.sid || C.sid !== r.session) {
       C.sid = r.session; C.offset = -1; C.messages = [];
-      const data = await api(`/api/projects/${S.detail.id}/chat/sessions`); C.sessions = data.sessions;
+      const data = await api(`/api/projects/${S.detail.id}/chat/sessions?include=${r.session}`); C.sessions = data.sessions;
       renderChat(true);
     }
     C.busy = true; renderStatus();
-    if (r.via === "terminal") toast("Набрал сообщение во вкладке терминала");
+    if (r.via === "terminal") toast(r.started ? `Claude запущен в терминале «${r.tmux}»` : r.tmux ? `Набрал сообщение в терминале «${r.tmux}»` : "Набрал сообщение во вкладке терминала");
     if (r.via === "queued") { C.queued = r.queued; toast("Claude ещё отвечает на прошлое сообщение — это уйдёт сразу следом"); }
   } catch (e) { toast("Не отправилось: " + e.message); }
   finally { C.sending = false; const b = $("#chatSend"); if (b) b.disabled = false; }

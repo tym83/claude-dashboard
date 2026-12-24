@@ -824,6 +824,7 @@ class Dashboard:
         self.runner = chat.Runner(HOME, DATA_DIR / "chat-logs", on_answer=lambda sid, pid: self.note_answer(sid, pid),
                                   idle_hours=float(os.environ.get("CLAUDE_DASH_CHAT_IDLE_HOURS", "8")))
         self.docs = docs.Docs(DATA_DIR)
+        self.terminal = TERMINAL
         self.finance = finance.Store()
         self.asker = finance.Asker(self.finance, self.finance.path.parent / "asks.json")
         self.projects = {}
@@ -1380,15 +1381,86 @@ class Dashboard:
         self.state.update(lambda d: d["manual"].__setitem__(
             pid, [m for m in d["manual"].get(pid, []) if m["id"] != item_id]))
 
-    def chat_sessions(self, pid):
+    def terminal_send(self, pid, text, prefer=None):
+        """Give the text to Claude in the project's tmux session (the one `?arg=<folder>` opens).
+
+        In order: Claude already running in that tmux session gets the text typed in; the
+        preferred session, if it is open in another tmux session, gets it there; otherwise
+        Claude starts in the project's tmux session (a new window if the session exists),
+        resuming the preferred or the latest session of the project, with the text as its
+        first message. Nothing is started in the background."""
+        card = self.build(pid, full=True)
+        if not card:
+            return {"ok": False, "error": "unknown project"}
+        name = session_name(card)
+        running = Sessions.running()
+        panes = tmux_panes()
+
+        def typed(sid, tty, where):
+            if not type_into_tty(tty, text):
+                return None
+            return {"ok": True, "session": sid, "via": "terminal", **opened_in("tmux:" + where)}
+
+        here = [(sid, s["tty"]) for sid, s in running.items()
+                if panes.get(s["tty"], ("", ""))[1] == name and claude_in_front(s["tty"])]
+        here.sort(key=lambda x: x[0] != prefer)
+        for sid, tty in here:
+            res = typed(sid, tty, name)
+            if res:
+                return res
+        if prefer and prefer in running and running[prefer]["tty"] in panes:
+            res = typed(prefer, running[prefer]["tty"], panes[running[prefer]["tty"]][1])
+            if res:
+                return res
+        # Start Claude: resume the preferred session, else the project's latest one.
+        launched = self.state.get("launched", pid, [])
+        candidates = ([prefer] if prefer else []) + [
+            s["id"] for s in sorted(card["session_list"], key=lambda s: -(s.get("mtime") or 0))
+            if s.get("primary") or s["id"] in launched]
+        if card.get("chat_session"):
+            candidates.append(card["chat_session"])
+        target = next((c for c in candidates if c and chat.find_transcript(CLAUDE_DIR, c)), None)
+        if target and self.runner.owns(target) and not self.runner.stop(target):
+            return {"ok": False, "busy": True, "error": "эта сессия сейчас отвечает в фоне; дождитесь, пока она закончит"}
+        if target and (target in headless_sessions() or target in running):
+            return {"ok": False, "busy": True,
+                    "error": "эта сессия сейчас работает вне терминала проекта; дождитесь, пока она закончит"}
+        if target:
+            command = f"cd {sh_quote(str(HOME))} && claude --resume {target} {sh_quote(text)}"
+        else:
+            target = str(uuid.uuid4())
+            context = (f"Проект «{card['title']}». Память проекта: {card['file']}."
+                       + (f" Папка проекта: {card['home']}." if card.get("home") else "")
+                       + (f" Роадмап: {card['backlog_file']}." if card.get("backlog_file") else ""))
+            command = (f"cd {sh_quote(str(HOME))} && claude --session-id {target} "
+                       f"-n {sh_quote(card['title'][:60])} {sh_quote(context + chr(10) + chr(10) + text)}")
+            self.state.update(lambda d: d["launched"].setdefault(pid, []).append(target))
+        if name in tmux("list-sessions", "-F", "#{session_name}").split():
+            run(["tmux", "new-window", "-t", name + ":", "-c", str(HOME), "bash", "-lc", command + "; exec bash"])
+            where = "tmux:" + name
+        else:
+            where = launch_session(command, name)
+        if not launched_ok(where):
+            return {"ok": False, "error": launch_error()}
+        return {"ok": True, "session": target, "via": "terminal", "started": True, **opened_in(where)}
+
+    def chat_sessions(self, pid, include=None):
         card = self.build(pid, full=True)
         live = {s["id"]: s for s in card["live_sessions"]}
         result, seen = [], set()
         own = card["chat_session"]
+        panes = tmux_panes() if TERMINAL == "tmux" else {}
         for s in card["live_sessions"]:
+            pane = panes.get(s.get("tty"))
             result.append({"id": s["id"], "title": s.get("tab_title") or "сессия в терминале", "live": True,
-                           "status": s.get("status")})
+                           "status": s.get("status"), **({"tmux": pane[1], "url": terminal_url(pane[1])} if pane else {})})
             seen.add(s["id"])
+        if include and include not in seen and chat.find_transcript(CLAUDE_DIR, include):
+            running = Sessions.running().get(include)
+            pane = panes.get(running["tty"]) if running else None
+            result.append({"id": include, "title": "сессия, которой ушло задание", "live": bool(running),
+                           **({"tmux": pane[1], "url": terminal_url(pane[1])} if pane else {})})
+            seen.add(include)
         if own and own not in seen:
             result.append({"id": own, "title": "Чат с панели", "live": False})
             seen.add(own)
@@ -1444,8 +1516,14 @@ class Dashboard:
             return {"ok": False, "error": "эта сессия сейчас работает в фоне вне панели; дождитесь, пока она закончит"}
         if live:
             ok = type_into_tty(live["tty"], text)
+            pane = tmux_panes().get(live["tty"]) if TERMINAL == "tmux" else None
             return {"ok": ok, "session": sid, "via": "terminal",
+                    **(opened_in("tmux:" + pane[1]) if pane else {}),
                     **({} if ok else {"error": "во вкладке этой сессии Claude уже не работает или вкладка закрыта"})}
+        if TERMINAL == "tmux":
+            # On the server nothing runs in the background: the message goes to the project's
+            # tmux session, the one its web terminal opens, so the work can always be watched.
+            return self.terminal_send(pid, text, sid)
         card = self.build(pid, full=True)
         new = not sid or not chat.find_transcript(CLAUDE_DIR, sid)
         if not sid:
@@ -1652,7 +1730,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "apk": APK_URL})
         m = re.fullmatch(r"/api/projects/([\w-]+)/chat/sessions", path)
         if m and m.group(1) in DASH.projects:
-            return self.send(200, {"sessions": DASH.chat_sessions(m.group(1))})
+            inc = self.query().get("include", "")
+            return self.send(200, {"sessions": DASH.chat_sessions(m.group(1), inc if re.fullmatch(r"[0-9a-f-]{36}", inc) else None)})
         m = re.fullmatch(r"/api/sessions/([0-9a-f-]{36})/log", path)
         if m:
             query = self.query()

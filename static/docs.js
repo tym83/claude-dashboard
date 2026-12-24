@@ -185,8 +185,11 @@ const Docs = (() => {
     const j = D.doc.job, l = D.doc.last_job;
     const what = k => ({ comments: "правки по комментариям", publish: "публикация", draft: "черновик", announce: "анонс", "translate-en": "перевод на английский", "translate-ru": "перевод на русский", opennet: "новость для OpenNet" })[k]
       || (k.startsWith("publish-") ? "публикация: " + (D.sites[k.slice(8)] || k) : k);
-    if (j && D.doc.stage === "agent") return `<div class="dk-job run">Нейросеть работает: ${esc(what(j.kind))}… <a href="#" onclick="Docs.chat(); return false">чат проекта</a> · <a href="#" onclick="Docs.release(); return false">снять блокировку</a></div>`;
-    if (l) return `<div class="dk-job">Последнее задание — ${esc(what(l.kind))}, ${dateTime(l.done_at)}. <a href="#" onclick="Docs.chat(); return false">Ответ в чате проекта</a></div>`;
+    // Where the task went: the terminal it runs in and the same session's log in the panel.
+    const where = x => (x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">открыть терминал «${esc(x.tmux)}»</a> · ` : "")
+      + `<a href="#" onclick="Docs.chat('${esc(x.sid || "")}'); return false">${x.url ? "переписка в панели" : "переписка этой сессии"}</a>`;
+    if (j && D.doc.stage === "agent") return `<div class="dk-job run">Нейросеть работает: ${esc(what(j.kind))}… ${where(j)} · <a href="#" onclick="Docs.release(); return false">снять блокировку</a></div>`;
+    if (l) return `<div class="dk-job">Последнее задание — ${esc(what(l.kind))}, ${dateTime(l.done_at)}. ${where(l)}</div>`;
     return "";
   }
   function renderEditor() {
@@ -345,7 +348,7 @@ const Docs = (() => {
     try { await flush(); var r = await api(`/api/doc/${D.doc.id}/${path}`, body); }
     finally { D.sending = false; }
     if (!r.ok) { renderEditor(); return toast(r.error || "Не получилось"); }
-    toast(okMsg + (r.via === "terminal" ? " — в открытую сессию проекта в терминале" : " — в фоновую сессию проекта"));
+    toast(okMsg + (r.tmux ? ` — в терминал «${r.tmux}»` : r.via === "terminal" ? " — в открытую сессию проекта в терминале" : " — в фоновую сессию проекта"));
     D.menu = null; await reload();
   }
   const send = () => task("send", {}, "Правки отправлены");
@@ -418,7 +421,7 @@ const Docs = (() => {
     },
     async hide(id) { await api(`/api/doc/${id}/hide`, {}); await loadList(); renderList(); toast("Статья убрана. Вернуть её можно в списке «Убранные с панели» внизу"); },
     async unhide(id) { await api(`/api/doc/${id}/unhide`, {}); await loadList(); renderList(); },
-    chat() { if (D.doc) openDetail(D.doc.project, "chat"); },
+    chat(sid) { if (D.doc) openDetail(D.doc.project, "chat", sid || (D.doc.job || D.doc.last_job || {}).sid); },
     async release() { if (!D.doc) return; await api(`/api/doc/${D.doc.id}/release`, {}); open(D.doc.id); toast("Блокировка снята, статью можно править"); },
     addForm() {
       $("#dkAdd").innerHTML = `<div class="dk-menu"><b>Добавить статью</b>

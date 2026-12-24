@@ -487,7 +487,9 @@ class Docs:
         path = self.task_dir / f"{did}-{kind}-{int(time.time())}.md"
         path.write_text("\n".join(lines) + "\n")
         sid = self.author_session(dash, d)
-        if sid:
+        if getattr(dash, "terminal", None) == "tmux":
+            pass  # the project's terminal takes the task: dash.terminal_send picks or starts the session
+        elif sid:
             if session_status(sid) is None and recently_active(sid):
                 return {"ok": False, "error": "сессия, в которой писалась статья, сейчас работает не в терминале. "
                                               "Дождитесь, пока она закончит, и отправьте снова"}
@@ -500,7 +502,7 @@ class Docs:
         if not res.get("ok"):
             return res
         job = {"kind": kind, "sid": res["session"], "via": res.get("via"), "at": time.time(), "task": str(path),
-               "comments": list(comment_ids)}
+               "comments": list(comment_ids), "tmux": res.get("tmux"), "url": res.get("url")}
 
         def fn(x):
             x["job"] = job
@@ -508,7 +510,7 @@ class Docs:
                 if c["id"] in comment_ids:
                     c["status"] = "sent"
         self.update(dash, did, fn)
-        return {"ok": True, "via": res.get("via"), "session": res["session"]}
+        return {"ok": True, "via": res.get("via"), "session": res["session"], "tmux": res.get("tmux"), "url": res.get("url")}
 
     def author_session(self, dash, d):
         """The Claude session that last wrote one of the article's files: it knows the article best."""
