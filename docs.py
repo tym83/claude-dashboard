@@ -384,6 +384,12 @@ class Docs:
             p = lang_path(d, kind.split("-", 1)[1])
             if p and Path(p).is_file() and Path(p).stat().st_mtime > job.get("at", 0):
                 return False
+        # A comments job is over once the session has answered every comment it was given,
+        # even if that session stays busy with other work.
+        ids = set(job.get("comments") or [])
+        if job.get("kind") == "comments" and ids and all(
+                c.get("status") == "done" for c in d.get("comments", []) if c.get("id") in ids):
+            return False
         sid = job.get("sid")
         if dash.runner.busy(sid):
             return True
