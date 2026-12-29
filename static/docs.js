@@ -1,15 +1,15 @@
 /* Articles tab: the list of articles and a Markdown editor with visible formatting,
    images, comments on fragments and tasks for the project's Claude session. */
 const Docs = (() => {
-  const D = { list: null, sites: {}, stages: {}, projects: [], doc: null, lang: "ru", stageFilter: "", q: "",
-              base: {}, dirty: false, saving: false, timer: null, poll: null, conflict: false, menu: null };
+  const D = { list: null, series: [], sites: {}, stages: {}, projects: [], doc: null, lang: "ru", stageFilter: "", q: "",
+              base: {}, dirty: false, edits: 0, saving: null /* the save in flight */, timer: null, poll: null, conflict: false, menu: null };
   const SITE_ICON = { habr: "Х", medium: "M", devto: "dev", linkedin: "in", aenix: "Æ", cozystack: "cz", opennet: "on", other: "…" };
   const STAGE_ORDER = ["idea", "draft", "review", "agent", "ready", "published"];
   const root = () => $("#main");
 
   async function loadList() {
     const r = await api("/api/docs");
-    D.list = r.docs; D.hidden = r.hidden || []; D.sites = r.sites; D.stages = r.stages; D.projects = r.projects; D.home = r.home;
+    D.list = r.docs; D.series = r.series || []; D.hidden = r.hidden || []; D.sites = r.sites; D.stages = r.stages; D.projects = r.projects; D.home = r.home;
   }
 
   /* ---------------- list ---------------- */
@@ -17,22 +17,61 @@ const Docs = (() => {
     const en = d.en.exists, ru = d.ru.exists;
     let h = `<span class="dk-lang ${ru ? "on" : ""}" title="${ru ? "Есть русская версия" : "Русской версии нет"}">RU</span>`
           + `<span class="dk-lang ${en ? "on" : ""}" title="${en ? "Есть английская версия" : "Английской версии нет"}">EN</span>`;
-    const pub = Object.entries(d.published || {});
-    h += pub.length ? pub.map(([k, url]) => `<a class="dk-site" href="${esc(url)}" target="_blank" title="${esc(D.sites[k])}: ${esc(url)}" onclick="event.stopPropagation()">${SITE_ICON[k] || "•"}</a>`).join("")
-                    : `<span class="dk-nopub">не опубликована</span>`;
-    return h;
+    return h + (siteIcons(d) || `<span class="dk-nopub">не опубликована</span>`);
+  }
+  const siteIcons = d => Object.entries(d.published || {})
+    .map(([k, url]) => `<a class="dk-site" href="${esc(url)}" target="_blank" title="${esc(D.sites[k])}: ${esc(url)}" onclick="event.stopPropagation()">${SITE_ICON[k] || "•"}</a>`).join("");
+  // One entry per card: a single article, or a series with all of its articles.
+  function cards() {
+    const byId = Object.fromEntries(D.list.map(d => [d.id, d]));
+    const taken = new Set();
+    const series = D.series.map(s => {
+      const docs = s.articles.map(a => { taken.add(a.id); return byId[a.id]; }).filter(Boolean);
+      const work = docs.filter(d => d.stage !== "published");
+      const rank = Math.max(0, ...work.map(d => STAGE_ORDER.indexOf(d.stage)));
+      return { series: s, docs, mtime: Math.max(0, ...docs.map(d => d.mtime)),
+               stage: docs.length && !work.length ? "published" : STAGE_ORDER[rank] };
+    });
+    return [...D.list.filter(d => !taken.has(d.id)).map(d => ({ doc: d, docs: [d], stage: d.stage, mtime: d.mtime })), ...series];
+  }
+  function seriesCard({ series: s, docs, mtime }) {
+    const starred = inFocus("doc", s.id) || (s.item && inFocus("article", `${s.project}:${s.item}`));
+    const byId = Object.fromEntries(docs.map(d => [d.id, d]));
+    const open = docs.reduce((n, d) => n + d.comments.filter(c => c.status === "open").length, 0);
+    const counts = STAGE_ORDER.map(k => [k, docs.filter(d => d.stage === k).length]).filter(x => x[1]).reverse();
+    const home = D.home || "";
+    return `<div class="dk-card dk-series" data-series="${s.id}">
+      <div class="dk-top"><span class="dk-stages-n">${counts.map(([k, n]) => `<span class="st-${k}"><span class="dk-stage">${esc(D.stages[k])} ${n}</span></span>`).join("") || `<span class="dk-stage">Серия</span>`}</span>
+        <span class="dk-btns"><button class="x-btn pin ${starred ? "on" : ""}" title="В фокус сегодня" onclick="event.stopPropagation(); Docs.star('${s.id}')">${starred ? "★" : "☆"}</button>
+        ${docs.length ? `<button class="x-btn" title="Убрать с панели" onclick="event.stopPropagation(); Docs.hide('${s.id}')">×</button>` : ""}</span></div>
+      ${docs.length ? `<a class="dk-title dk-open" href="#doc/${s.id}" onclick="Docs.cardClick(event, '${s.id}')">${esc(s.title)}</a>` : `<div class="dk-title">${esc(s.title)}</div>`}
+      <div class="dk-proj"><a href="#" title="Открыть карточку проекта" onclick="event.preventDefault(); event.stopPropagation(); openDetail('${s.project}')">${esc(s.project_title)}</a>${mtime ? " · правка " + date(mtime) : ""}</div>
+      ${s.errors.length ? `<div class="dk-serr">${s.errors.map(e => `<div>${esc(e)}</div>`).join("")}</div>` : ""}
+      ${docs.length ? `<div class="dk-tabs">${s.articles.filter(a => byId[a.id]).map(a => `<span class="dk-tab st-${byId[a.id].stage}"><a href="#doc/${a.id}" title="${esc(byId[a.id].title)} · ${esc(D.stages[byId[a.id].stage])}" onclick="Docs.cardClick(event, '${a.id}')">${esc(a.tab)}</a>${siteIcons(byId[a.id])}</span>`).join("")}</div>` : ""}
+      <div class="dk-path" title="${esc(s.path)}">${esc(home && s.path.startsWith(home) ? "~" + s.path.slice(home.length) : s.path)}</div>
+      ${docs.length ? `<div class="dk-icons"><span class="dk-nopub">опубликовано ${docs.filter(d => Object.keys(d.published || {}).length).length} из ${docs.length}</span>${open ? `<span class="dk-cmt" title="Новые комментарии">💬 ${open}</span>` : ""}</div>` : ""}
+    </div>`;
   }
   function renderList() {
     if (!D.list) { root().innerHTML = `<p class="muted">Загружаю статьи…</p>`; return; }
     const q = D.q.trim().toLowerCase();
-    const items = D.list.filter(d => (!D.stageFilter || d.stage === D.stageFilter)
-      && (!q || (d.title + " " + d.project_title + " " + (d.en.title || "")).toLowerCase().includes(q)));
-    const counts = {}; D.list.forEach(d => counts[d.stage] = (counts[d.stage] || 0) + 1);
-    const chips = [["", "Все", D.list.length], ...STAGE_ORDER.map(s => [s, D.stages[s], counts[s] || 0])]
+    // A series is shown when at least one of its articles fits both the stage and the search.
+    const all = cards();
+    const fits = c => {
+      const s = c.series, tab = Object.fromEntries((s ? s.articles : []).map(a => [a.id, a.tab]));
+      const text = d => [d.title, d.project_title, d.en.title, d.ru.title, tab[d.id], s && s.title].join(" ").toLowerCase();
+      if (!c.docs.length) return !D.stageFilter && (!q || (s.title + " " + s.project_title).toLowerCase().includes(q));
+      return c.docs.some(d => (!D.stageFilter || d.stage === D.stageFilter) && (!q || text(d).includes(q)));
+    };
+    const items = all.filter(fits);
+    const counts = {}; all.forEach(c => new Set(c.docs.map(d => d.stage)).forEach(k => counts[k] = (counts[k] || 0) + 1));
+    const chips = [["", "Все", all.length], ...STAGE_ORDER.map(s => [s, D.stages[s], counts[s] || 0])]
       .map(([s, l, n]) => `<button class="${D.stageFilter === s ? "on" : ""}" onclick="Docs.filter('${s}')">${esc(l)} <span>${n}</span></button>`).join("");
     const home = D.home || "";
     const short = f => f ? (home && f.startsWith(home) ? "~" + f.slice(home.length) : f) : "";
-    const card = d => {
+    const card = c => {
+      if (c.series) return seriesCard(c);
+      const d = c.doc;
       const open = d.comments.filter(c => c.status === "open").length;
       const starred = inFocus("doc", d.id) || (d.item && inFocus("article", d.item));
       const paths = [d.ru.path && (d.ru.exists ? d.ru.path : null), d.en.path && (d.en.exists ? d.en.path : null)].filter(Boolean);
@@ -48,8 +87,9 @@ const Docs = (() => {
         <div class="dk-icons">${icons(d)}${open ? `<span class="dk-cmt" title="Новые комментарии">💬 ${open}</span>` : ""}</div>
       </div>`;
     };
-    const live = items.filter(d => d.stage !== "published").sort((a, b) => STAGE_ORDER.indexOf(b.stage) - STAGE_ORDER.indexOf(a.stage) || b.mtime - a.mtime);
-    const done = items.filter(d => d.stage === "published").sort((a, b) => b.mtime - a.mtime);
+    const isDone = c => D.stageFilter === "published" || c.stage === "published";
+    const live = items.filter(c => !isDone(c)).sort((a, b) => STAGE_ORDER.indexOf(b.stage) - STAGE_ORDER.indexOf(a.stage) || b.mtime - a.mtime);
+    const done = items.filter(isDone).sort((a, b) => b.mtime - a.mtime);
     root().innerHTML = `<section class="docs-list">
       <div class="dk-bar"><div class="seg dk-stages">${chips}</div>
         <input type="search" placeholder="Поиск по статьям" value="${esc(D.q)}" oninput="Docs.search(this.value)">
@@ -145,15 +185,40 @@ const Docs = (() => {
   }
   async function open(id, lang) {
     if (!D.list) await loadList();
-    D.doc = await api(`/api/doc/${id}`);
-    D.lang = lang || (D.doc.ru.exists || !D.doc.en.exists ? "ru" : "en");
+    let doc;
+    try { doc = await api(`/api/doc/${id}`); }
+    catch (e) { toast(e.message === "not found" ? "Статья не найдена" : e.message); if (!D.doc) { location.hash = ""; renderList(); } return; }
+    if (!(await saved())) return toast("Правки не сохранены, поэтому статья осталась открытой");  // typed while the next one was loading
+    D.doc = doc;
+    const tab = seriesTab();
+    D.lang = lang || (tab ? tab.lang : D.doc.ru.exists || !D.doc.en.exists ? "ru" : "en");
     D.dirty = false; D.conflict = false;
-    location.hash = "doc/" + id;
+    location.hash = "doc/" + D.doc.id;
     renderEditor();
     clearInterval(D.poll); D.poll = setInterval(poll, 4000);
   }
-  function close() {
-    flush(); clearInterval(D.poll); D.doc = null; location.hash = ""; D.menu = null;
+  const seriesTab = () => D.doc.series && D.doc.series.articles.find(a => a.id === D.doc.id);
+  // Leaving the text on screen: everything typed is on disk first, a comment being written stays open.
+  async function canLeave() {
+    const box = $("#cmtBox");
+    if (box && !box.hidden && box.querySelector("textarea").value.trim()) { toast("Сначала сохраните или отмените комментарий"); return false; }
+    if (await saved()) return true;
+    toast("Правки не сохранены, поэтому статья осталась открытой");
+    return false;
+  }
+  async function tab(id) {
+    if (!D.doc || id === D.doc.id || D.switching) return;
+    D.switching = true;
+    try { if (await canLeave()) { D.menu = null; await open(id); } }
+    finally { D.switching = false; }
+  }
+  async function setLang(l) {
+    if (l === D.lang || !(await canLeave())) return;
+    D.lang = l; renderEditor();
+  }
+  async function close() {
+    if (!(await canLeave())) return;
+    clearInterval(D.poll); D.doc = null; location.hash = ""; D.menu = null;
     loadList().then(renderList); renderList();
   }
   function cur() { return D.doc[D.lang]; }
@@ -192,7 +257,17 @@ const Docs = (() => {
     if (l) return `<div class="dk-job">Последнее задание — ${esc(what(l.kind))}, ${dateTime(l.done_at)}. ${where(l)}</div>`;
     return "";
   }
+  function langTabs() {
+    const d = D.doc;
+    return `<div class="seg"><button class="${D.lang === "ru" ? "on" : ""}" onclick="Docs.lang('ru')">RU</button><button class="${D.lang === "en" ? "on" : ""}" onclick="Docs.lang('en')">EN${d.en.exists ? "" : " +"}</button><button class="${D.lang === "opennet" ? "on" : ""}" onclick="Docs.lang('opennet')" title="Новость для OpenNet">OpenNet${d.opennet && d.opennet.exists ? "" : " +"}</button></div>`;
+  }
+  function seriesTabs() {
+    const s = D.doc.series;
+    return `<div class="dk-tabrow"><nav class="seg dk-series-tabs" aria-label="${esc(s.title)}">${s.articles.map(a => `<button class="${a.id === D.doc.id ? "on" : ""}" ${a.id === D.doc.id ? 'aria-current="page"' : ""}
+      title="${esc(D.stages[a.stage])}" onclick="Docs.tab('${a.id}')">${esc(a.tab)}${a.exists ? "" : " +"}</button>`).join("")}</nav></div>`;
+  }
   function renderEditor() {
+    const strip = $(".dk-series-tabs")?.scrollLeft || 0;
     const d = D.doc, c = cur();
     const other = D.lang === "ru" ? "en" : "ru";
     let body;
@@ -212,23 +287,26 @@ const Docs = (() => {
         <button class="btn primary" onclick="Docs.translate()" ${d.stage === "agent" ? "disabled" : ""}>Перевести статью на ${lang === "английскую" ? "английский" : "русский"}</button>
         <p class="muted small">Перевод сделает сессия Claude проекта «${esc(d.project_title)}» и сохранит в ${esc(c.path || "")}</p></div>`;
     } else {
-      body = `<div class="doc empty"><p>Черновика ещё нет.</p>${d.note ? `<p class="muted">${esc(d.note)}</p>` : ""}
+      body = `<div class="doc empty"><p>${d.series ? "Текста ещё нет." : "Черновика ещё нет."}</p>${d.note && !d.series ? `<p class="muted">${esc(d.note)}</p>` : ""}
         <textarea id="draftNote" rows="3" placeholder="Пожелания к черновику"></textarea>
         <button class="btn primary" onclick="Docs.draft()" ${d.stage === "agent" ? "disabled" : ""}>Написать черновик</button></div>`;
     }
     const comments = d.comments.filter(x => x.lang === D.lang);
     const openN = d.comments.filter(x => x.status === "open").length;
-    root().innerHTML = `<section class="docs-edit">
+    // A button must not take the focus from the text: that redraws the page and the click is lost.
+    D.drawing = true;
+    root().innerHTML = `<section class="docs-edit ${d.series ? "in-series" : ""}" onmousedown="if (event.target.closest('button')) event.preventDefault()">
       <div class="dk-head">
         <button class="btn" onclick="Docs.close()">← Все статьи</button>
-        <div class="dk-htitle"><b>${esc(d.title)}</b><span>${esc(d.project_title)}</span></div>
-        <div class="seg"><button class="${D.lang === "ru" ? "on" : ""}" onclick="Docs.lang('ru')">RU</button><button class="${D.lang === "en" ? "on" : ""}" onclick="Docs.lang('en')">EN${d.en.exists ? "" : " +"}</button><button class="${D.lang === "opennet" ? "on" : ""}" onclick="Docs.lang('opennet')" title="Новость для OpenNet">OpenNet${d.opennet && d.opennet.exists ? "" : " +"}</button></div>
+        <div class="dk-htitle"><b>${esc(d.title)}</b><span>${d.series ? esc(d.series.title) + " · " : ""}${esc(d.project_title)}</span></div>
+        ${d.series ? "" : langTabs()}
         ${stageSelect()}
         <span id="saveState" class="muted small"></span>
         <div class="dk-actions">
           <button class="btn" onclick="Docs.menu('publish')">Опубликовать ▾</button>
           <button class="btn" onclick="Docs.menu('announce')">Анонс</button>
         </div>
+        ${d.series ? seriesTabs() : ""}
       </div>
       <div id="dkMenu"></div>
       ${jobLine()}
@@ -250,14 +328,22 @@ const Docs = (() => {
       <div id="cmtBox" class="dk-cmtbox" hidden><div class="q"></div><textarea rows="3" placeholder="Что поправить"></textarea>
         <div><button class="btn primary" onclick="Docs.saveComment()">Сохранить</button> <button class="btn" onclick="Docs.cancelComment()">Отмена</button></div></div>
     </section>`;
+    D.drawing = false;
+    const tabs = $(".dk-series-tabs"), on = tabs?.querySelector(".on");
+    if (on) {  // the open tab is always in view, also on a phone
+      tabs.scrollLeft = strip;
+      const l = on.offsetLeft;
+      if (l < tabs.scrollLeft || l + on.offsetWidth > tabs.scrollLeft + tabs.clientWidth) tabs.scrollLeft = l - (tabs.clientWidth - on.offsetWidth) / 2;
+    }
     if (c.exists) { D.base[D.lang] = c.hash; markComments(); bindDoc(); }
     if (D.menu) renderMenu();
   }
   function bindDoc() {
     const doc = $("#doc");
-    doc.addEventListener("input", () => { D.dirty = true; setSave("не сохранено"); clearTimeout(D.timer); D.timer = setTimeout(flush, 1200); });
+    doc.addEventListener("input", () => { D.dirty = true; D.edits++; setSave("не сохранено"); clearTimeout(D.timer); D.timer = setTimeout(flush, 1200); });
     // Colours and images are redrawn when the editor loses focus, so the caret never jumps while typing.
     doc.addEventListener("focusout", e => {
+      if (D.drawing || !D.doc) return;  // the text left the page itself: it is being redrawn or closed
       if (e.relatedTarget && doc.contains(e.relatedTarget)) return;
       if (e.relatedTarget?.closest?.("#cmtBtn, #cmtBox")) return;
       if (D.dirty) flush();
@@ -269,36 +355,56 @@ const Docs = (() => {
     const y = window.scrollY; D.doc[D.lang].text = docText(); renderEditor(); window.scrollTo(0, y);
   }
   function setSave(t) { const el = $("#saveState"); if (el) el.textContent = t; }
-  async function flush(force) {
+  // Resolves to true when nothing is left unsaved by this call.
+  function flush(force) {
     clearTimeout(D.timer);
-    if (!D.doc || !D.dirty || D.saving || !$("#doc")) return;
-    const text = docText(); D.saving = true; setSave("сохраняю…");
+    if (D.saving) return D.saving;
+    if (!D.doc || !D.dirty || !$("#doc")) { D.dirty = false; return Promise.resolve(true); }
+    D.saving = save(D.doc, D.lang, !!force).finally(() => { D.saving = null; });
+    return D.saving;
+  }
+  async function save(doc, lang, force) {
+    const text = docText(), edits = D.edits; setSave("сохраняю…");
+    const shown = () => D.doc?.id === doc.id && D.lang === lang;  // the reader may have left the text by now
     try {
-      const r = await api(`/api/doc/${D.doc.id}/save`, { lang: D.lang, text, base: D.base[D.lang], force: !!force });
-      if (r.ok) { D.base[D.lang] = r.hash; D.doc[D.lang].hash = r.hash; D.doc[D.lang].text = text; D.dirty = false; D.conflict = false; setSave("сохранено"); $("#conflict").innerHTML = ""; }
-      else if (r.conflict) { D.conflict = true; setSave("не сохранено");
+      const r = await api(`/api/doc/${doc.id}/save`, { lang, text, base: D.base[lang], force });
+      if (r.ok) {
+        if (!shown()) return true;
+        D.doc[lang].hash = r.hash; D.doc[lang].text = text;
+        D.base[lang] = r.hash; D.conflict = false; $("#conflict").innerHTML = "";
+        if (D.edits === edits) { D.dirty = false; setSave("сохранено"); }
+        else D.timer = setTimeout(flush, 1200);  // more was typed while this was being saved
+        return true;
+      }
+      if (r.conflict && shown()) { D.conflict = true; setSave("не сохранено");
         $("#conflict").innerHTML = `<div class="dk-conflict">Файл изменился на диске, пока вы правили: его поменяла нейросеть или другой редактор.
           <button class="btn" onclick="Docs.reload()">Загрузить версию с диска</button> <button class="btn" onclick="Docs.overwrite()">Сохранить мою версию поверх</button></div>`; }
       else toast(r.error || "Не удалось сохранить");
     } catch (e) { setSave("ошибка сохранения"); }
-    finally { D.saving = false; }
+    return false;
+  }
+  async function saved() {
+    while (D.saving || (D.doc && D.dirty)) if (!(await flush())) return false;
+    return true;
   }
   async function poll() {
     if (!D.doc || document.hidden) return;
-    const r = await api(`/api/doc/${D.doc.id}?text=0`).catch(() => null);
-    if (!r) return;
+    const doc = D.doc;
+    const r = await api(`/api/doc/${doc.id}?text=0`).catch(() => null);
+    if (!r || D.doc !== doc) return;  // another article was opened meanwhile
     const changedFile = r[D.lang].hash !== D.base[D.lang] && !(r[D.lang].exists === false && !D.doc[D.lang].exists);
-    const changedMeta = JSON.stringify([r.comments, r.stage, r.published, r.job, r.en.exists, r.ru.exists]) !==
-      JSON.stringify([D.doc.comments, D.doc.stage, D.doc.published, D.doc.job, D.doc.en.exists, D.doc.ru.exists]);
+    const changedMeta = JSON.stringify([r.comments, r.stage, r.published, r.job, r.en.exists, r.ru.exists, r.series]) !==
+      JSON.stringify([D.doc.comments, D.doc.stage, D.doc.published, D.doc.job, D.doc.en.exists, D.doc.ru.exists, D.doc.series]);
     const editing = document.activeElement?.closest?.("#doc") || !$("#cmtBox")?.hidden || D.menu;
     if (changedFile && !D.dirty && !editing) return reload(true);
     if (changedFile && D.dirty && !D.conflict) { flush(); return; }
-    if (changedMeta && !editing) { Object.assign(D.doc, { comments: r.comments, stage: r.stage, published: r.published, job: r.job, last_job: r.last_job });
+    if (changedMeta && !editing) { Object.assign(D.doc, { comments: r.comments, stage: r.stage, published: r.published, job: r.job, last_job: r.last_job, series: r.series });
       D.doc.en.exists = r.en.exists; D.doc.ru.exists = r.ru.exists; if (!D.dirty) rerender(); }
   }
   async function reload(quiet) {
-    const y = window.scrollY;
-    D.doc = await api(`/api/doc/${D.doc.id}`); D.dirty = false; D.conflict = false; renderEditor(); window.scrollTo(0, y);
+    const y = window.scrollY, doc = D.doc, fresh = await api(`/api/doc/${doc.id}`);
+    if (D.doc !== doc) return;
+    D.doc = fresh; D.dirty = false; D.conflict = false; renderEditor(); window.scrollTo(0, y);
     if (quiet) setSave("обновлено с диска");
   }
 
@@ -343,7 +449,7 @@ const Docs = (() => {
     if (D.sending) return;  // a double click must not send the task twice
     D.sending = true;
     document.querySelectorAll(".docs-edit .btn.primary").forEach(b => b.disabled = true);
-    const pressed = document.activeElement?.closest?.("button");  // show at once that the click was taken
+    const pressed = (window.event?.target || document.activeElement)?.closest?.("button");  // show at once that the click was taken
     if (pressed) { pressed.disabled = true; pressed.textContent = "Отправляю…"; }
     try { await flush(); var r = await api(`/api/doc/${D.doc.id}/${path}`, body); }
     finally { D.sending = false; }
@@ -367,12 +473,13 @@ const Docs = (() => {
     }
     const EN = ["aenix", "cozystack", "medium", "devto", "linkedin", "other"];
     const canon = D.doc.canonical || "";
-    const rows = Object.entries(D.sites).map(([k, label]) => {
+    const offered = D.doc.series ? D.doc.series.sites : [];  // the sites of a series come first and ticked
+    const rows = Object.entries(D.sites).sort(([a], [b]) => offered.includes(b) - offered.includes(a)).map(([k, label]) => {
       const url = (D.doc.published || {})[k] || "";
       const needEn = EN.includes(k) && k !== "other", needRu = k === "habr" || k === "opennet";
       const missing = (needEn && !D.doc.en.exists) ? "нужна английская версия" : (needRu && !D.doc.ru.exists) ? "нужна русская версия" : "";
       return `<div class="dk-site-row">
-        <input type="checkbox" class="pub-site" value="${k}" ${missing || url ? "" : ""} ${missing ? "disabled" : ""} title="${missing || "Опубликовать здесь"}">
+        <input type="checkbox" class="pub-site" value="${k}" ${offered.includes(k) && !missing && !url ? "checked" : ""} ${missing ? "disabled" : ""} title="${missing || "Опубликовать здесь"}">
         <b>${esc(label)}${k === "habr" ? ` <span class="muted small">до выбора хабов</span>` : k === "opennet" ? ` <span class="muted small">до Хабра, до капчи; ${D.doc.opennet && D.doc.opennet.exists ? "текст из вкладки OpenNet" : "текст соберётся из русской версии"}</span>` : ""}</b>
         ${EN.includes(k) ? `<label class="small" title="Канонический адрес английской версии: остальные площадки сошлются на него и выйдут после него"><input type="radio" name="canon" value="${k}" ${canon === k ? "checked" : ""} onchange="Docs.setCanonical('${k}')"> канон</label>` : `<span></span>`}
         <input type="text" placeholder="ссылка на публикацию" value="${esc(url)}" onchange="Docs.setUrl('${k}', this.value)">
@@ -406,20 +513,21 @@ const Docs = (() => {
       renderList(); await loadList(); if (!D.doc) renderList();
     },
     active: () => !!D.doc,
-    open, cardClick, close, send, translate, opennet, draft, menu, publishChecked, setCanonical, announce, setUrl, setStage,
+    open, tab, cardClick, close, send, translate, opennet, draft, menu, publishChecked, setCanonical, announce, setUrl, setStage,
     startComment, cancelComment, saveComment, delComment, jump, reload,
     overwrite: () => flush(true),
-    lang(l) { flush(); D.lang = l; D.dirty = false; renderEditor(); },
+    lang: setLang,
     filter(s) { D.stageFilter = s; renderList(); },
     search(q) { D.q = q; renderList(); const i = $(".docs-list input[type=search]"); i.focus(); i.setSelectionRange(q.length, q.length); },
     async star(id) {
-      const d = D.list.find(x => x.id === id); if (!d) return;
+      const s = D.series.find(x => x.id === id);
+      const d = s ? { ...s, item: s.item && `${s.project}:${s.item}` } : D.list.find(x => x.id === id); if (!d) return;
       const f = S.focus.find(x => (x.type === "doc" && x.ref === id) || (d.item && x.type === "article" && x.ref === d.item));
       if (f) { S.focus = (await api("/api/focus/remove", { id: f.id })).focus; toast("Убрано из фокуса"); }
       else { S.focus = (await api("/api/focus/add", { type: "doc", ref: id, text: d.title })).focus; toast("Добавлено в фокус сегодня"); }
       renderList();
     },
-    async hide(id) { await api(`/api/doc/${id}/hide`, {}); await loadList(); renderList(); toast("Статья убрана. Вернуть её можно в списке «Убранные с панели» внизу"); },
+    async hide(id) { await api(`/api/doc/${id}/hide`, {}); await loadList(); renderList(); toast((D.hidden.some(h => h.id === id && h.series) ? "Серия" : "Статья") + " убрана. Вернуть её можно в списке «Убранные с панели» внизу"); },
     async unhide(id) { await api(`/api/doc/${id}/unhide`, {}); await loadList(); renderList(); },
     chat(sid) { if (D.doc) openDetail(D.doc.project, "chat", sid || (D.doc.job || D.doc.last_job || {}).sid); },
     async release() { if (!D.doc) return; await api(`/api/doc/${D.doc.id}/release`, {}); open(D.doc.id); toast("Блокировка снята, статью можно править"); },
@@ -433,6 +541,6 @@ const Docs = (() => {
       const r = await api("/api/docs/add", { project: $("#addProj").value, path: $("#addPath").value });
       if (!r.ok) return toast(r.error); await loadList(); open(r.id);
     },
-    leave() { if (D.doc) { flush(); clearInterval(D.poll); D.doc = null; D.menu = null; } document.onselectionchange = null; },
+    leave() { if (D.doc) { flush(); clearInterval(D.poll); D.doc = null; D.dirty = false; D.menu = null; } document.onselectionchange = null; },
   };
 })();
