@@ -25,6 +25,22 @@ The page has four tabs. **Проекты** (projects) holds the blocks below, ea
 
 **Статьи** (articles) is an editor for articles that Claude writes. It lists every article from the roadmaps with its stage (idea, draft, review, edits with the model, ready, published), its Russian and English versions and the sites it is published on. The editor shows the raw Markdown with all its markup, as Sublime Text does, and the images under the lines that reference them. You edit in place, and the file is saved as you type. Select a fragment to comment on it; **Отправить правки нейросети** sends every new comment as a task file to the Claude session that last wrote the article, so the session that knows the article makes the edits. An empty English tab offers a translation, with an option to retake the screenshots. **Опубликовать** publishes to the ticked sites (Habr, OpenNet, Medium, dev.to, LinkedIn, the aenix.io and cozystack.io blogs or a site you describe); the English site marked canonical goes first, and the others link to it. The **OpenNet** tab holds a separate Russian news item for opennet.ru: written in the third person, with a link to the published article as its source and in the site's own markup (`[[url text]]` for links, `**` for list items, `++` for subheadings). Claude builds it from the article on request, you edit it in the tab, and publishing fills the OpenNet form before Habr, with the release page or the project site as the source; the captcha and the final click stay with you.
 
+Several articles can share one card as a **series**. Put a `series.json` in a folder inside the project; the panel finds it by itself or by the roadmap line that names the folder:
+
+```json
+{
+  "title": "The netes series",
+  "lang": "en",
+  "sites": ["linkedin", "medium", "devto"],
+  "articles": [
+    {"tab": "Tatarnetes", "path": "tatarnetes/article.md"},
+    {"tab": "Sheeternetes", "path": "sheeternetes/article.md"}
+  ]
+}
+```
+
+The card counts the articles at each stage and shows where each one is published, and the editor has a tab per article instead of the RU/EN switch. Every article keeps its own text, comments, stage and publications, and **Опубликовать** starts with the sites of the series ticked. Paths are relative to `series.json` and must lead to `.md` files inside the project folder; a file that does not exist yet gets a tab too. `lang` is `ru` (the default) or `en`; the codes for `sites` are `habr`, `opennet`, `medium`, `devto`, `linkedin`, `aenix`, `cozystack` and `other`. Mistakes in the file are shown on the card.
+
 **Финансы** (finance) keeps personal money in order with about five minutes a week. Once a week the **Сверка недели** (weekly check-in) asks for the balance of every account, the prices of securities without a ticker and, if you did not record operations one by one, the week's spending as one sum per category. The panel then compares how much the money on the accounts changed with what was recorded and books the difference as unrecorded spending, so the figures stay close to reality even when you write little down. The **Финансы** tab is marked with a dot when the check-in is due.
 
 On top of that the tab shows net worth over time with and without a stake in a private company, income and spending by month, this month's spending by category against the monthly budgets, the payments of the next weeks and the load of recurring payments for a year, purchase goals with the sum to put aside each month, how much you need to earn to reach every goal in time (with tax and an emergency fund of a chosen number of months), and a forecast of money on the accounts for a year. Accounts hold several currencies, converted at daily rates from open.er-api.com; securities with a Yahoo Finance ticker update their price themselves. A stake in a private company is valued by annual revenue times a multiple, by the last round or by your own figure, minus a discount for illiquidity.
