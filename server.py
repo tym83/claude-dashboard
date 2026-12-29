@@ -1067,7 +1067,8 @@ class Dashboard:
             next_up = nexts[0] if nexts else (open_tasks[0]["text"] if open_tasks else None)
         if proj["closed"] and not nexts:
             next_up = None
-        articles_open = sum(1 for i in items if i["kind"] == "articles" and not i["done"])
+        articles_open = len(self.docs.without_tabs(self, [{"project": pid, "item": i["id"], "text": i["text"]}
+                                                          for i in items if i["kind"] == "articles" and not i["done"]]))
         anchor = max(last_ts, snoozed or 0)
         stale = not proj["closed"] and not hidden and now() - anchor > STALE_SECONDS
         links = dedupe_links(repo_links + proj["links"] + [dict(l, kind=l.get("kind") or link_kind(l["url"]), custom=True)
@@ -1229,8 +1230,12 @@ class Dashboard:
                     i["gone"] = True  # published or removed from the roadmap
                     i["project"] = i["ref"].split(":")[0]
             elif i["type"] == "doc":
-                d = self.docs.get(self, i["ref"])
-                if d and not d.get("hidden"):
+                s = self.docs.find_series(self, i["ref"])
+                d = None if s else self.docs.get(self, i["ref"])
+                if s:
+                    i["text"], i["project"] = s["title"], s["project"]
+                    i["meta"] = " · ".join([self.projects[s["project"]]["title"], "серия статей"])
+                elif d and not d.get("hidden"):
                     sm = self.docs.summary(self, d)
                     i["text"], i["project"] = sm["title"], sm["project"]
                     i["meta"] = " · ".join([sm["project_title"], docs.STAGES.get(sm["stage"], "").lower()])
@@ -1683,12 +1688,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/static/docs.js":
             return self.send(200, (STATIC_DIR / "docs.js").read_bytes(), "text/javascript; charset=utf-8")
         if path == "/api/docs":
-            every = DASH.docs.all(DASH).values()
-            items = [DASH.docs.summary(DASH, d) for d in every if not d.get("hidden")]
-            items.sort(key=lambda d: -(d["mtime"] or 0))
-            hidden = [{"id": d["id"], "title": d.get("title") or "без названия", "project": d.get("project")}
-                      for d in every if d.get("hidden")]
-            return self.send(200, {"docs": items, "hidden": hidden, "sites": docs.SITES, "stages": docs.STAGES, "home": str(Path.home()),
+            return self.send(200, {**DASH.docs.listing(DASH), "sites": docs.SITES, "stages": docs.STAGES, "home": str(Path.home()),
                                    "projects": [{"id": p["id"], "title": p["title"]} for p in DASH.cards() if not p["closed"]]})
         m = re.fullmatch(r"/api/doc/(\w+)(/file)?", path)
         if m:
@@ -1698,10 +1698,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not f:
                     return self.send(404, {"error": "not found"})
                 return self.send(200, f.read_bytes(), mimetypes.guess_type(f.name)[0] or "application/octet-stream")
-            d = DASH.docs.get(DASH, m.group(1))
+            s = DASH.docs.find_series(DASH, m.group(1))  # the address of a series opens its first article
+            did = s["articles"][0]["id"] if s and s["articles"] else m.group(1)
+            d = DASH.docs.get(DASH, did)
             if not d:
-                return self.send(404, {"error": "not found"})
-            return self.send(200, DASH.docs.summary(DASH, d, with_text=self.query().get("text") != "0"))
+                return self.send(404, {"error": "; ".join(s["errors"]) if s else "not found"})
+            return self.send(200, dict(DASH.docs.summary(DASH, d, with_text=self.query().get("text") != "0"),
+                                       series=DASH.docs.series_of(DASH, did)))
         if path == "/static/finance.js":
             return self.send(200, (STATIC_DIR / "finance.js").read_bytes(), "text/javascript; charset=utf-8")
         if path.startswith("/api/finance"):
@@ -1713,7 +1716,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/articles":
             hidden = DASH.state.data["hidden_articles"]
             return self.send(200, {"articles": [dict(a, hidden=f"{a['project']}:{a['item']}" in hidden)
-                                                for a in DASH.articles()]})
+                                                for a in DASH.docs.without_tabs(DASH, DASH.articles())]})
         if path == "/api/aeman":
             snap = DASH.aeman.snapshot()
             hidden = DASH.state.data["hidden_tasks"]
@@ -1813,6 +1816,10 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             did, action = m.groups()
             D = DASH.docs
+            s = D.find_series(DASH, did)
+            if s and action in ("hide", "unhide"):
+                D.hide_series(DASH, s, action == "hide")
+                return self.send(200, {"ok": True})
             d = D.get(DASH, did)
             if not d:
                 return self.send(404, {"error": "статья не найдена"})

@@ -3,7 +3,7 @@ publications and the work stage, plus tasks for the project's Claude session.
 
 The text lives in the project's own Markdown files; the panel only keeps the
 registry (which files make up an article, where it is published, comments) in
-~/.claude-dashboard/docs.json. Articles are found in the "Статьи" sections of
+~/.claude-dashboard/docs.json. Articles listed in a series.json share one card (series.py). Articles are found in the "Статьи" sections of
 the roadmaps and as article*.md files changed recently in the project folders;
 any other file can be added by path.
 """
@@ -16,6 +16,8 @@ import threading
 import time
 import uuid
 from pathlib import Path
+
+import series
 
 HOME = Path.home()
 SITES = {
@@ -156,9 +158,8 @@ def recently_active(sid, seconds=180):
     return False
 
 
-def find_path(text: str, home):
-    if re.search(r"(текста|черновика) (ещё |пока )?нет", text or ""):
-        return None
+def named_paths(text: str, home):
+    """Every place on disk a roadmap line may mean, in the order of the line."""
     for m in PATH_RE.finditer(text or ""):
         if re.search(r"материал\w*\s*[—:-]?\s*$", text[:m.start()]):
             continue  # source material for a future article, not the article itself
@@ -168,10 +169,23 @@ def find_path(text: str, home):
             else:
                 cands = ([Path(home) / raw] + [sub / raw for sub in Path(home).iterdir() if sub.is_dir()]
                          if home and Path(home).is_dir() else []) + [HOME / "projects" / raw]
-            for c in cands:
-                f = main_file(c)
-                if f:
-                    return f
+            yield from cands
+
+
+def find_path(text: str, home):
+    if re.search(r"(текста|черновика) (ещё |пока )?нет", text or ""):
+        return None
+    return next((f for f in map(main_file, named_paths(text, home)) if f), None)
+
+
+def find_series(text: str, home):
+    """The series.json a roadmap line names, itself or by its folder, before any article."""
+    for c in named_paths(text, home):
+        for f in (c, c / series.FILE):
+            if f.name == series.FILE and f.is_file():
+                return f
+        if main_file(c):
+            return None
     return None
 
 
@@ -181,7 +195,10 @@ class Docs:
         self.task_dir = data_dir / "docs" / "tasks"
         self.backup_dir = data_dir / "docs" / "backup"
         self.lock = threading.RLock()
-        self._scan, self._scan_at = {}, 0
+        self._walk, self._walk_at = [], 0
+        self._named = {}  # series.json named in a roadmap -> (project, home, path, roadmap line)
+        self._members = {}  # article id -> (its series, its entry there)
+        self._unsaved = {}  # articles of the series that are not in the registry yet
         try:
             self.data = json.loads(self.path.read_text())
         except (OSError, ValueError):
@@ -194,61 +211,208 @@ class Docs:
 
     # ---------- registry ----------
 
-    def scan_files(self, dash, known):
-        """Article files that sessions wrote in project folders without naming them in a roadmap:
-        any article*.md changed in the last RECENT_DAYS days, one card per folder."""
-        now = time.time()
-        if now - self._scan_at < 60:
-            return self._scan
-        out = {}
+    def walk(self, dash, fresh=True):
+        """(project, home, folder, file names) of the folders that hold article files or a series."""
+        if self._walk_at and (not fresh or time.time() - self._walk_at < 60):
+            return self._walk
+        out = []
         for pid, proj in list(dash.projects.items()):
             home = proj.get("home")
             if proj.get("closed") or not home or not Path(home).is_dir() or Path(home) == HOME:
                 continue
-            try:
-                roadmap = Path(proj["backlog"]).read_text(errors="replace") if proj.get("backlog") else ""
-            except OSError:
-                roadmap = ""
             for root, dirs, files in os.walk(home):
                 depth = Path(root).relative_to(home).parts
                 dirs[:] = [] if len(depth) >= SCAN_DEPTH else [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
-                names = [f for f in files if ARTICLE_FILE.match(f)]
-                if not names:
+                names = [f for f in files if ARTICLE_FILE.match(f) or f == series.FILE]
+                if names:
+                    out.append((pid, Path(home), Path(root), names))
+        self._walk, self._walk_at = out, time.time()
+        return out
+
+    def scan_files(self, dash, known):
+        """Article files that sessions wrote in project folders without naming them in a roadmap:
+        any article*.md changed in the last RECENT_DAYS days, one card per folder."""
+        out, roadmaps = {}, {}
+        for pid, home, folder, names in self.walk(dash):
+            names = [n for n in names if n != series.FILE]
+            if not names or folder.name == "en":
+                continue  # "en" is a translation next to its Russian original
+            paths = [folder / n for n in names]
+            if any(str(x) in known for x in paths):
+                continue
+            try:
+                if time.time() - max(x.stat().st_mtime for x in paths) > RECENT_DAYS * 86400:
                     continue
-                folder = Path(root)
-                if folder.name == "en":
-                    continue  # a translation next to its Russian original
-                paths = [folder / n for n in names]
-                if any(str(x) in known for x in paths):
-                    continue
-                if now - max(x.stat().st_mtime for x in paths) > RECENT_DAYS * 86400:
-                    continue
-                short = "~/" + str(folder.relative_to(HOME)) if folder.is_relative_to(HOME) else str(folder)
-                if short in roadmap or str(folder.relative_to(home)) in roadmap:
-                    continue  # the roadmap already names this article, e.g. as published
+            except OSError:
+                continue  # removed after the walk
+            if pid not in roadmaps:
+                try:
+                    roadmaps[pid] = Path(dash.projects[pid]["backlog"]).read_text(errors="replace")
+                except (OSError, KeyError, TypeError):  # no roadmap, or the project is gone
+                    roadmaps[pid] = ""
+            short = "~/" + str(folder.relative_to(HOME)) if folder.is_relative_to(HOME) else str(folder)
+            if short in roadmaps[pid] or str(folder.relative_to(home)) in roadmaps[pid]:
+                continue  # the roadmap already names this article, e.g. as published
+            try:
                 f = next((folder / n for n in ("article.ru.md", "article.md") if n in names), None) or \
                     max(paths, key=lambda x: x.stat().st_size)
                 ru, en = pair_paths(f)
                 did = digest(str(ru))
-                try:
-                    title = title_of(f.read_text(errors="replace")) or folder.name
-                except OSError:
-                    continue
-                d = {"id": did, "project": pid, "item": None, "ru": str(ru), "en": str(en), "title": title,
-                     "note": f"Найдена в папке проекта: {short}", "status_hint": None,
-                     "published": {}, "comments": [], "discovered": True}
-                if NOTES_FILE.search(f.name):
-                    d["stage"] = "idea"
-                out[did] = d
-        self._scan, self._scan_at = out, now
+                title = title_of(f.read_text(errors="replace")) or folder.name
+            except OSError:
+                continue
+            d = {"id": did, "project": pid, "item": None, "ru": str(ru), "en": str(en), "title": title,
+                 "note": f"Найдена в папке проекта: {short}", "status_hint": None,
+                 "published": {}, "comments": [], "discovered": True}
+            if NOTES_FILE.search(f.name):
+                d["stage"] = "idea"
+            out[did] = d
         return out
 
-    def discover(self, dash):
+    # ---------- series ----------
+
+    def series(self, dash, fresh=False):
+        """Every series with its articles. An article is found in the registry by its file, so its
+        comments and stage stay with it when the file joins or leaves a series."""
+        found = dict(self._named)
+        for pid, home, folder, names in self.walk(dash, fresh):
+            if series.FILE in names:
+                key = str((folder / series.FILE).resolve())
+                # a project inside another project's folder owns its own series
+                if key not in found or (not found[key][3] and len(str(found[key][1])) < len(str(home))):
+                    found[key] = (pid, home, folder / series.FILE, None)
+        out, members, unsaved = [], {}, {}
+        with self.lock:
+            by_path = {d[k]: (d["id"], k) for d in self.data.values() for k in ("en", "ru") if d.get(k)} if found else {}
+        for key, (pid, home, path, line) in sorted(found.items()):
+            s = series.load(path, home, SITES, named=bool(line)) if path.is_file() else None
+            if not s:
+                continue
+            s.update(id=digest(key), project=pid, path=str(path), note=line and line["text"], item=line and line["item"])
+            for a in s["articles"][:]:
+                file, lang = a["path"], s["lang"]
+                if str(file) in by_path:
+                    did, lang = by_path[str(file)]
+                else:
+                    pair = dict(zip(("ru", "en"), pair_paths(file)))
+                    if pair[lang] != file:  # the series says which language the file is in
+                        other = "en" if lang == "ru" else "ru"
+                        pair = {lang: file, other: file.with_name(f"{file.stem}.{other}.md")}
+                    did = digest(str(pair["ru"]))
+                    unsaved.setdefault(did, {
+                        "id": did, "project": pid, "item": None, "ru": str(pair["ru"]), "en": str(pair["en"]),
+                        "title": a["tab"], "note": f"Статья «{a['tab']}» серии «{s['title']}»", "status_hint": None,
+                        "published": {}, "comments": [], "discovered": True})
+                if any(x.get("id") == did for x in s["articles"]):
+                    s["errors"].append(f"«{a['tab']}»: эта статья уже есть в серии")
+                    s["articles"].remove(a)
+                    continue
+                a.update(id=did, lang=lang, path=str(file))
+                members.setdefault(did, (s, a))
+            out.append(s)
+        self._members, self._unsaved = members, unsaved
+        return out
+
+    def series_view(self, dash, s):
+        """What the card and the editor tabs show about a series."""
+        proj = dash.projects.get(s["project"])
+        arts = []
+        for a in s["articles"]:
+            d = self.data.get(a["id"]) or self._unsaved.get(a["id"])
+            if d:
+                arts.append({"id": a["id"], "tab": a["tab"], "lang": a["lang"], "exists": Path(a["path"]).is_file(),
+                             "stage": self.stage(dash, d)})
+        return {**{k: s[k] for k in ("id", "project", "title", "lang", "sites", "path", "note", "item", "errors")},
+                "project_title": proj["title"] if proj else s["project"], "articles": arts}
+
+    def find_series(self, dash, sid):
+        return next((s for s in self.series(dash) if s["id"] == sid), None)
+
+    def series_of(self, dash, did):
+        """The series card for the editor of one article, or None."""
+        self.series(dash)
+        m = self._members.get(did)
+        return self.series_view(dash, m[0]) if m else None
+
+    def hide_series(self, dash, s, hidden):
+        """A series is off the panel when every article of it is."""
+        for a in s["articles"]:
+            self.update(dash, a["id"], lambda d: d.__setitem__("hidden", True) if hidden else d.pop("hidden", None))
+
+    def sort_lines(self, dash, lines):
+        """Roadmap lines about articles -> (about single articles, about a series: its id -> the line,
+        about one article of a series: [(series id, line)])."""
+        shown = self.series(dash)
+        single, named, tabs = [], {}, []
+        files = {a["path"]: s["id"] for s in shown for a in s["articles"]}
+        for line in lines:
+            home = (dash.projects.get(line["project"]) or {}).get("home")
+            f = find_series(line["text"], home)
+            sid = digest(str(f.resolve())) if f else None
+            if f and (sid in {s["id"] for s in shown} or home and series.inside(f, Path(home))):
+                named.setdefault(sid, dict(line, series_file=f))
+                continue
+            tab = self.series_article(line["text"], home, files) if files else None
+            if tab:
+                tabs.append((tab, line))
+            else:
+                single.append(line)
+        return single, named, tabs
+
+    @staticmethod
+    def series_article(text, home, files):
+        """The id of the series whose article a roadmap line names by its file or folder, or None."""
+        for c in named_paths(text, home):
+            f = main_file(c)
+            if f or str(c) in files:
+                return files.get(str(f or c))
+            sid = next((sid for path, sid in files.items() if Path(path).parent == c), None)
+            if sid:
+                return sid  # the folder of an article that is not written yet
+        return None
+
+    def roadmap(self, dash):
+        """(lines about single articles, items of the lines that a series card stands for)."""
+        lines = dash.articles()
+        _, named, _ = self.sort_lines(dash, lines)
+        self._named = {}
+        for line in named.values():
+            home, f = (dash.projects.get(line["project"]) or {}).get("home"), line["series_file"]
+            if home and series.inside(f, Path(home)):
+                self._named[str(f.resolve())] = (line["project"], Path(home), f, line)
+        single, named, tabs = self.sort_lines(dash, lines)  # now with the series only the roadmap knows
+        return single, {f"{x['project']}:{x['item']}" for x in [*named.values(), *(line for _, line in tabs)]}
+
+    def without_tabs(self, dash, lines):
+        """Roadmap lines for the project page: a series that has its own line stands for its articles."""
+        _, named, tabs = self.sort_lines(dash, lines)
+        drop = [line for sid, line in tabs if sid in named]
+        return [x for x in lines if x not in drop]
+
+    def listing(self, dash):
+        """Everything the articles page shows: articles, series and what was taken off the panel."""
+        every = self.all(dash)
+        shown = self.series(dash)
+        gone = [s for s in shown if s["articles"] and all(every.get(a["id"], {}).get("hidden") for a in s["articles"])]
+        shown = [s for s in shown if s not in gone]
+        in_shown = {a["id"] for s in shown for a in s["articles"]}
+        in_gone = {a["id"] for s in gone for a in s["articles"]} - in_shown
+        items = [self.summary(dash, d) for k, d in every.items() if k in in_shown or not d.get("hidden")]
+        items.sort(key=lambda d: -(d["mtime"] or 0))
+        hidden = [{"id": s["id"], "title": s["title"], "project": s["project"], "series": True} for s in gone] + \
+            [{"id": d["id"], "title": d.get("title") or "без названия", "project": d.get("project")}
+             for k, d in every.items() if d.get("hidden") and k not in in_shown | in_gone]
+        return {"docs": items, "series": [self.series_view(dash, s) for s in shown], "hidden": hidden}
+
+    def discover(self, dash, lines=None):
         """Articles named in the roadmaps that are not registered yet."""
-        known = {d.get("ru") for d in self.data.values()} | {d.get("en") for d in self.data.values()}
+        if lines is None:
+            lines, _ = self.roadmap(dash)
+        every = [*self.data.values(), *self._unsaved.values()]
+        known = {d.get("ru") for d in every} | {d.get("en") for d in every}
         known_items = {d.get("item") for d in self.data.values()}
         out = {}
-        for a in dash.articles():
+        for a in lines:
             proj = dash.projects.get(a["project"])
             f = find_path(a["text"], proj.get("home") if proj else None)
             ru = en = None
@@ -281,17 +445,23 @@ class Docs:
                     self.save()
 
     def all(self, dash):
+        self.series(dash, fresh=True)
+        lines, taken = self.roadmap(dash)
         with self.lock:
             items = {k: dict(v) for k, v in self.data.items()}
-        for k, v in self.discover(dash).items():
+        # A card opened when its roadmap line had no files yet gives way to the series card.
+        items = {k: v for k, v in items.items() if k in self._members or v.get("item") not in taken
+                 or any(v.get(x) and Path(v[x]).is_file() for x in ("ru", "en"))}
+        for k, v in {**self._unsaved, **self.discover(dash, lines)}.items():
             items.setdefault(k, v)
         return items
 
     def get(self, dash, did, register=False):
+        self.series(dash)
         with self.lock:
             if did in self.data:
                 return self.data[did]
-        d = self.discover(dash).get(did)
+        d = self._unsaved.get(did) or self.discover(dash).get(did)
         if d and register:
             d = dict(d, discovered=False, added=time.time())
             with self.lock:
@@ -300,9 +470,20 @@ class Docs:
         return d
 
     def add(self, dash, project, path, title="", item=None):
-        f = main_file(Path(os.path.expanduser(path.strip())))
+        path = Path(os.path.normpath(os.path.expanduser(path.strip())))
+        f = next((x for x in (path, path / series.FILE) if x.name == series.FILE and x.is_file()), None)
+        if f:
+            self._walk_at = 0
+            sid = digest(str(f.resolve()))
+            if self.find_series(dash, sid):
+                return {"ok": True, "id": sid}
+            return {"ok": False, "error": "серия должна лежать в папке проекта"}
+        f = main_file(path)
         if not f:
             return {"ok": False, "error": "файл статьи не найден"}
+        member = next((a["id"] for s in self.series(dash) for a in s["articles"] if a["path"] == str(f)), None)
+        if member:
+            return {"ok": True, "id": member}
         ru, en = pair_paths(f)
         did = digest(str(ru))
         with self.lock:
@@ -444,6 +625,10 @@ class Docs:
                 info["title"] = title_of(f["text"])
             out[lang] = info
         out["title"] = out["ru"].get("title") or d.get("title") or out["en"].get("title") or "Без названия"
+        if d["id"] in self._members:
+            s, a = self._members[d["id"]]
+            out["series"] = s["id"]
+            out["title"] = out[a["lang"]].get("title") or a["tab"]
         out["mtime"] = max(out["ru"].get("mtime") or 0, out["en"].get("mtime") or 0) or d.get("added") or 0
         return out
 
@@ -474,10 +659,17 @@ class Docs:
                  f"Статья: «{title}». Проект: {d['project']}.",
                  f"Русская версия: {d.get('ru') or 'нет'}" + ("" if d.get("ru") and Path(d["ru"]).is_file() else " (файла пока нет)"),
                  f"Английская версия: {d.get('en') or 'нет'}" + ("" if d.get("en") and Path(d["en"]).is_file() else " (файла пока нет)"),
-                 "",
+                 *self.series_note(d), "",
                  "Владелец правит текст прямо в панели, поэтому работай с текущей версией файла на диске и не откатывай его правки. "
                  "Тексты пиши по правилам «Тексты для людей» из ~/.claude/CLAUDE.md.", ""]
         return lines
+
+    def series_note(self, d):
+        if d["id"] not in self._members:
+            return []
+        s, a = self._members[d["id"]]
+        return [f"Это статья «{a['tab']}» из серии «{s['title']}» ({s['path']}), её файл — {a['path']}. "
+                "Остальные статьи серии не меняй."]
 
     def footer(self, did, extra=""):
         return ["", "Когда закончишь, коротко ответь, что сделано." + extra,
@@ -601,14 +793,16 @@ class Docs:
     def send_draft(self, dash, did, title, wishes):
         d = self.get(dash, did, register=True)
         proj = dash.projects.get(d["project"])
-        target = d.get("ru")
+        _, tab = self._members.get(did, (None, None))
+        target = tab["path"] if tab else d.get("ru")
         if not target:
             slug = re.sub(r"[^a-z0-9]+", "-", digest(title)).strip("-")
             home = Path(proj["home"]) if proj and proj.get("home") else HOME / "projects" / d["project"]
             target = str(home / "articles" / f"{slug}" / "article.ru.md")
             self.update(dash, did, lambda x: (x.__setitem__("ru", target), x.__setitem__("en", target.replace(".ru.md", ".md"))))
         lines = self.header(self.get(dash, did), title)
-        lines += [f"Напиши черновик статьи и сохрани его в {target} (картинки — в папку img/ рядом, реальные скриншоты и GIF со стенда).",
+        lang = {"en": " на английском", "ru": " на русском"}[tab["lang"]] if tab else ""
+        lines += [f"Напиши черновик статьи{lang} и сохрани его в {target} (картинки — в папку img/ рядом, реальные скриншоты и GIF со стенда).",
                   f"Что о статье сказано в роадмапе: {d.get('note') or title}"]
         if wishes.strip():
             lines += ["", f"Пожелания владельца: {wishes.strip()}"]
@@ -683,6 +877,8 @@ class Docs:
             lines += ["OpenNet всегда публикуй до Хабра: сначала заполни форму OpenNet, потом готовь Хабр."]
         lines += ["", "После каждой публикации запиши её адрес в панель той же командой с кодом площадки "
                       f"({', '.join(order)}) и отметь публикацию в разделе «Статьи» роадмапа проекта."]
+        if did in self._members:
+            lines += ["Строку серии в роадмапе отмечай сделанной, только когда опубликованы все её статьи."]
         if not order:
             return {"ok": False, "error": "отмеченные площадки уже опубликованы"}
         if note.strip() and "other" not in sites:
