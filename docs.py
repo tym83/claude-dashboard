@@ -8,6 +8,8 @@ the roadmaps and as article*.md files changed recently in the project folders;
 any other file can be added by path.
 """
 import hashlib
+import tempfile
+import subprocess
 import json
 import os
 import re
@@ -194,6 +196,7 @@ class Docs:
         self.path = data_dir / "docs.json"
         self.task_dir = data_dir / "docs" / "tasks"
         self.backup_dir = data_dir / "docs" / "backup"
+        self.versions_dir = data_dir / "docs" / "versions"
         self.lock = threading.RLock()
         self._walk, self._walk_at = [], 0
         self._named = {}  # series.json named in a roadmap -> (project, home, path, roadmap line)
@@ -514,14 +517,54 @@ class Docs:
         text = p.read_text(errors="replace")
         return {"text": text, "hash": digest(text), "mtime": p.stat().st_mtime}
 
+    # ---------- versions and merging ----------
+    # The editor saves against the version it loaded (its base). When a session
+    # has changed the file meanwhile, the editor's text and the file on disk are
+    # merged three ways against that base, so neither side's edits are lost.
+
+    def remember(self, did, lang, text):
+        """Keep a text by its hash, so a later save based on it can be merged."""
+        vdir = self.versions_dir / did
+        vdir.mkdir(parents=True, exist_ok=True)
+        f = vdir / f"{lang}-{digest(text)}.md"
+        if not f.exists():
+            f.write_text(text)
+            for old in sorted(vdir.glob(f"{lang}-*.md"), key=lambda x: x.stat().st_mtime)[:-60]:
+                old.unlink()
+
+    def version(self, did, lang, h):
+        f = self.versions_dir / did / f"{lang}-{h}.md"
+        return f.read_text() if h and f.is_file() else None
+
+    @staticmethod
+    def merge3(mine, base, theirs):
+        """Three-way merge of lines. Where both sides changed the same lines,
+        the editor's text (mine) wins: the person editing has the last word."""
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for name, text in (("mine", mine), ("base", base), ("theirs", theirs)):
+                f = Path(tmp) / name
+                f.write_text(text)
+                paths.append(str(f))
+            r = subprocess.run(["git", "merge-file", "-p", "--ours", *paths], capture_output=True, text=True)
+            if r.returncode < 0 or r.returncode > 127:
+                return None
+            return r.stdout
+
     def write(self, dash, did, lang, text, base, force=False):
         d = self.get(dash, did, register=True)
         if not d or not lang_path(d, lang):
             return {"ok": False, "error": "у статьи нет файла для этого языка"}
         p = Path(lang_path(d, lang))
         cur = self.read(p)
-        if cur and cur["hash"] != base and not force:
-            return {"ok": False, "conflict": True, "error": "файл изменился на диске", "hash": cur["hash"]}
+        mine = text
+        if cur and cur["hash"] != base:
+            old = self.version(did, lang, base)
+            merged = self.merge3(text, old, cur["text"]) if old is not None else None
+            if merged is not None:
+                text = merged
+            elif not force:
+                return {"ok": False, "conflict": True, "error": "файл изменился на диске", "hash": cur["hash"]}
         if cur:
             bdir = self.backup_dir / did
             bdir.mkdir(parents=True, exist_ok=True)
@@ -534,10 +577,14 @@ class Docs:
         tmp = p.with_name(p.name + ".dash-tmp")
         tmp.write_text(text)
         os.replace(tmp, p)
+        self.remember(did, lang, mine)
+        self.remember(did, lang, text)
         with self.lock:
             self.data[did]["edited"] = time.time()
             self.save()
-        return {"ok": True, "hash": digest(text)}
+        # The editor's own text is the base of its next save. When the file got
+        # more than that text, the next poll loads the merged file into the editor.
+        return {"ok": True, "hash": digest(mine), "merged": text != mine}
 
     def file_path(self, dash, did, lang, rel):
         """An image or other file next to the article, never outside its project."""
@@ -622,6 +669,7 @@ class Docs:
                 info.update(hash=f["hash"], mtime=f["mtime"])
                 if with_text:
                     info["text"] = f["text"]
+                    self.remember(d["id"], lang, f["text"])
                 info["title"] = title_of(f["text"])
             out[lang] = info
         out["title"] = out["ru"].get("title") or d.get("title") or out["en"].get("title") or "Без названия"
